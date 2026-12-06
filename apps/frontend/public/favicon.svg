@@ -1,0 +1,13 @@
+<svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="logo-gradient-primary" x1="0%" y1="0%" x2="100%" y2="100%">
+<stop offset="0%" stop-color="#3B82F6"/>
+<stop offset="50%" stop-color="#7C3AED"/>
+<stop offset="100%" stop-color="#EC4899"/>
+</linearGradient>
+</defs>
+<rect x="0" y="0" width="40" height="40" rx="11" fill="url(#logo-gradient-primary)"/>
+<path d="M12 9.5 L12 22.5 Q12 29.5 19.5 29.5 Q26.5 29.5 26.5 23" fill="none" stroke="white" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="26.5" y1="23" x2="26.5" y2="10.5" stroke="white" stroke-width="4.4" stroke-linecap="round"/>
+<path d="M20.5 15.5 L27 9 L33.5 15.5" fill="none" stroke="white" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

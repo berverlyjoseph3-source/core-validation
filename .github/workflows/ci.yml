@@ -1,0 +1,80 @@
+name: Core checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  api:
+    name: API (type check, migrations, boot)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: upcaters
+          POSTGRES_PASSWORD: upcaters
+          POSTGRES_DB: upcaters_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U upcaters"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://upcaters:upcaters@localhost:5432/upcaters_test
+      NODE_ENV: development
+      PORT: 3000
+      JWT_SECRET: ci-only-secret
+      JWT_REFRESH_SECRET: ci-only-refresh-secret
+      ENCRYPTION_KEY: ci-only-encryption-key
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Type check
+        run: npx tsc --noEmit
+      - name: Apply database migrations
+        run: npx prisma migrate deploy
+      - name: Build and boot the API, then call /health
+        run: |
+          npm run build
+          node dist/index.js > api.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf localhost:3000/health > /dev/null && break
+            sleep 1
+          done
+          curl -sf localhost:3000/health | tee health.json
+          grep -q '"database":"connected"' health.json
+          curl -sf localhost:3000/health/ready
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3000/nope)" = "404"
+      - name: Show API log when something failed
+        if: failure()
+        run: cat api.log || true
+
+  frontend:
+    name: Frontend (type check, tests, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - name: Type check
+        run: npx tsc --noEmit
+      - name: Tests
+        run: npx vitest run
+      - name: Production build
+        run: npx vite build
