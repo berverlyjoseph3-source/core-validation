@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: upcaters
           POSTGRES_PASSWORD: upcaters
@@ -18,7 +18,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U upcaters"
+          --health-cmd "pg_isready -U upcaters -d upcaters_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
