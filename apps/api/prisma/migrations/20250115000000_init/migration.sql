@@ -79,7 +79,7 @@ CREATE TABLE usage_logs (
   cost_usd DECIMAL(12,6) DEFAULT 0,
   last_reset_at TIMESTAMP DEFAULT NOW(),
   updated_at TIMESTAMP DEFAULT NOW(),
-  PRIMARY KEY (user_id, billing_period, action_type)
+  UNIQUE (user_id, billing_period, action_type)
 );
 
 -- Agent memory with vector embeddings
