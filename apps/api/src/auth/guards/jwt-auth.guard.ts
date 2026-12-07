@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { JwtStrategy } from '../strategies/jwt.strategy';
-import { logger } from '../../../src/utils/logger';
+import { logger } from '../../utils/logger';
 
 export interface AuthenticatedRequest extends Request {
   user ? : {
