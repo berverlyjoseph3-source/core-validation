@@ -1,31 +1,51 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { useAuthStore } from './store/auth.store';
+import { PageLoader } from './components/common/PageLoader';
+import { ProtectedRoute, PublicRoute } from './components/common/ProtectedRoute';
 
 // Pages are loaded on demand so the first screen stays small.
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
 const StatusPage = lazy(() => import('./pages/status/Status'));
-
-const PageLoader: React.FC = () => (
-  <div
-    role="status"
-    aria-label="Loading page"
-    className="min-h-screen flex items-center justify-center bg-secondary-50 dark:bg-secondary-900"
-  >
-    <div className="w-12 h-12 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
-  </div>
-);
+const LoginPage = lazy(() => import('./pages/auth/Login'));
+const RegisterPage = lazy(() => import('./pages/auth/Register'));
+const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPassword'));
+const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPassword'));
+const OAuthCallbackPage = lazy(() => import('./pages/auth/OAuthCallback'));
+const AccountPage = lazy(() => import('./pages/account/Account'));
 
 // Core shell. Each recovered feature adds its own routes here.
-export const App: React.FC = () => (
-  <BrowserRouter>
-    <Suspense fallback={<PageLoader />}>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/status" element={<StatusPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Suspense>
-  </BrowserRouter>
-);
+export const App: React.FC = () => {
+  const { loadUser, isAuthenticated } = useAuthStore();
+
+  // Restore the session on first load if a token is stored.
+  useEffect(() => {
+    if (!isAuthenticated) {
+      loadUser();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <BrowserRouter>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/status" element={<StatusPage />} />
+
+          <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
+          <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/auth/callback" element={<OAuthCallbackPage />} />
+
+          <Route path="/dashboard" element={<ProtectedRoute><AccountPage /></ProtectedRoute>} />
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </BrowserRouter>
+  );
+};
 
 export default App;

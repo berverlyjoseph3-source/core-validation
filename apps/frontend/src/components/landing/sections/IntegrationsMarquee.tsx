@@ -1,4 +1,3 @@
-// apps/frontend/src/components/landing/sections/IntegrationsMarquee.tsx
 // Enterprise AI Agent Platform — Marketing Landing Page
 // Design System: UPCATERS Design Tokens
 // ============================================

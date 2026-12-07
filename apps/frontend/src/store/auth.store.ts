@@ -163,11 +163,11 @@ export const useAuthStore = create<AuthStore>()(
         set({ isLoading: true });
         
         try {
-          const response = await apiClient.get<User>('/api/auth/me');
+          const response = await apiClient.get<{ user: User }>('/api/auth/me');
           
-          if (response.success && response.data) {
+          if (response.success && response.data?.user) {
             set({
-              user: response.data,
+              user: response.data.user,
               isAuthenticated: true,
               isLoading: false,
               error: null,

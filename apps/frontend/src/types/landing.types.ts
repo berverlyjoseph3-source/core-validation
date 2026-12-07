@@ -1,4 +1,3 @@
-// apps/frontend/src/types/landing.types.ts
 // Enterprise AI Agent Platform — Marketing Landing Page
 // Design System: UPCATERS Design Tokens
 // ============================================

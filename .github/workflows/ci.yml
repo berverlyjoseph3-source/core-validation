@@ -22,13 +22,24 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DATABASE_URL: postgresql://upcaters:upcaters@localhost:5432/upcaters_test
+      REDIS_URL: redis://localhost:6379
+      APP_URL: http://localhost:3000
       NODE_ENV: development
       PORT: 3000
-      JWT_SECRET: ci-only-secret
-      JWT_REFRESH_SECRET: ci-only-refresh-secret
-      ENCRYPTION_KEY: ci-only-encryption-key
+      JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-1234
+      JWT_REFRESH_SECRET: ci-only-refresh-ci-only-refresh-ci-only-1234
+      ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     defaults:
       run:
         working-directory: apps/api
@@ -56,9 +67,17 @@ jobs:
           grep -q '"database":"connected"' health.json
           curl -sf localhost:3000/health/ready
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3000/nope)" = "404"
+          echo "--- auth smoke test"
+          BASE_URL=http://localhost:3000 node scripts/auth-smoke.mjs
+          # The smoke test used up the registration limit for this IP; reset it for the next test.
+          node -e "const Redis=require('ioredis');const r=new Redis(process.env.REDIS_URL);r.flushall().then(()=>r.quit())"
+          echo "--- frontend login code against the live API"
+          cd ../frontend
+          npm install
+          VITE_API_URL=http://localhost:3000 VITE_API_CONTRACT=1 npx vitest run src/store/auth.store.contract.test.ts
       - name: Show API log when something failed
         if: failure()
-        run: cat api.log || true
+        run: cat api.log logs/combined.log 2>/dev/null | tail -80 || true
 
   frontend:
     name: Frontend (type check, tests, build)

@@ -312,7 +312,7 @@ model OAuthConnection {
   providerEmail  String?       @map("provider_email") @db.VarChar(255)
   webhookUrl     String?       @map("webhook_url") @db.Text
   lastSyncedAt   DateTime?     @map("last_synced_at") @db.Timestamp(6)
-  syncStatus     SyncStatus    @default(PENDING)
+  syncStatus     SyncStatus    @default(PENDING) @map("sync_status")
   syncError      String?       @map("sync_error") @db.Text
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamp(6)
@@ -333,7 +333,7 @@ model AgentExecution {
   id           String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId       String          @map("user_id") @db.Uuid
   sessionId    String?         @map("session_id") @db.Uuid
-  agentType    AgentType
+  agentType    AgentType @map("agent_type")
   actionType   String          @map("action_type") @db.VarChar(100)
   input        Json?
   output       Json?
@@ -391,8 +391,8 @@ model AgentMemory {
   id             String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId         String                 @map("user_id") @db.Uuid
   sessionId      String?                @map("session_id") @db.Uuid
-  agentType      AgentType?
-  memoryType     MemoryType             @default(SHORT_TERM)
+  agentType      AgentType? @map("agent_type")
+  memoryType     MemoryType             @default(SHORT_TERM) @map("memory_type")
   content        String                 @db.Text
   embedding      Unsupported("vector")?
   metadata       Json?
@@ -559,8 +559,8 @@ model AuditLog {
   action     String   @db.VarChar(100)
   entityType String   @map("entity_type") @db.VarChar(50)
   entityId   String?  @map("entity_id") @db.Uuid
-  oldValues  Json?
-  newValues  Json?
+  oldValues  Json? @map("old_values")
+  newValues  Json? @map("new_values")
   changes    Json?
   ipAddress  String?  @map("ip_address") @db.VarChar(45)
   userAgent  String?  @map("user_agent") @db.Text
@@ -682,7 +682,7 @@ model BillingInvoice {
 model EmailQueue {
   id           String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId       String?     @map("user_id") @db.Uuid
-  to           String      @db.VarChar(255)
+  to           String      @db.VarChar(255) @map("to_email")
   toName       String?     @map("to_name") @db.VarChar(255)
   subject      String      @db.Text
   template     String      @db.VarChar(100)

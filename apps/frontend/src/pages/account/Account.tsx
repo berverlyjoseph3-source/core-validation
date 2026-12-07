@@ -1,0 +1,35 @@
+import React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuthStore } from '../../store/auth.store';
+
+// Temporary landing place after sign-in. The real dashboard replaces this
+// when that feature is recovered; until then it proves that login works.
+const AccountPage: React.FC = () => {
+  const { user, logout } = useAuthStore();
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
+
+  return (
+    <main className="min-h-screen bg-secondary-50 dark:bg-secondary-900 p-8 text-secondary-900 dark:text-white">
+      <h1 className="text-2xl font-bold mb-4">Welcome{user?.name ? `, ${user.name}` : ''}</h1>
+      <dl className="space-y-1 mb-6">
+        <div><dt className="inline font-semibold">Email: </dt><dd className="inline">{user?.email}</dd></div>
+        <div><dt className="inline font-semibold">Plan: </dt><dd className="inline">{user?.planId}</dd></div>
+        <div><dt className="inline font-semibold">Role: </dt><dd className="inline">{user?.role}</dd></div>
+      </dl>
+      <button
+        type="button"
+        onClick={handleLogout}
+        className="px-4 py-2 rounded-lg bg-primary-600 text-white hover:bg-primary-700"
+      >
+        Sign out
+      </button>
+    </main>
+  );
+};
+
+export default AccountPage;

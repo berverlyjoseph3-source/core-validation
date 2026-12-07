@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { securityHeaders, corsConfig, requestId } from './middleware/security-headers.middleware';
 import { errorHandler } from './middleware/error-handler';
 import healthRoutes from './routes/health.routes';
+import authRoutes from './routes/auth.routes';
 
 // Builds the Express application without starting a server, so tests can
 // import it directly. index.ts is the only place that calls listen().
@@ -23,6 +24,7 @@ export function createApp() {
 
   // Feature routes get mounted here, one at a time, as each feature is recovered.
   app.use('/health', healthRoutes);
+  app.use('/api/auth', authRoutes);
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ success: false, error: 'Not found', code: 'NOT_FOUND' });

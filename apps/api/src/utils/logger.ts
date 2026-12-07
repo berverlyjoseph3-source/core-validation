@@ -49,9 +49,21 @@ function normalize(args: LogArgs): [string, Record<string, unknown> | undefined]
   return [(args[1] as string) ?? '', args[0] as Record<string, unknown>];
 }
 
+// Error objects have no enumerable fields, so winston would print `{}`.
+// Replace any Error found in the metadata with its message and stack.
+function readableMeta(meta: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!meta) return meta;
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(meta)) {
+    copy[key] = value instanceof Error ? { name: value.name, message: value.message, stack: value.stack } : value;
+  }
+  return copy;
+}
+
 function makeLevelFn(level: 'error' | 'warn' | 'info' | 'debug') {
   return (...args: LogArgs) => {
-    const [message, meta] = normalize(args);
+    const [message, rawMeta] = normalize(args);
+    const meta = readableMeta(rawMeta);
     return meta ? winstonLogger.log(level, message, meta) : winstonLogger.log(level, message);
   };
 }

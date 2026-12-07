@@ -52,4 +52,7 @@ Push this folder to a branch. The workflow in `.github/workflows/ci.yml` runs on
 - frontend: install, `tsc`, 3 tests, production build.
 Both green = Core passed. If one is red, open the failed step and paste its error to me.
 
-Note: the repo has 3 migrations but the schema has 34 models. Core only needs the tables the migrations create; each later feature will add its own migration when it is recovered.
+Note: the repo has 8 migrations; check they cover all 34 models. Core only needs the tables the migrations create; each later feature will add its own migration when it is recovered.
+
+## Database needs pgvector
+The migrations run `CREATE EXTENSION vector`. Any Postgres you use (local, Neon, Supabase, Docker) must have pgvector. Neon and Supabase support it; for Docker use the `pgvector/pgvector:pg16` image.
