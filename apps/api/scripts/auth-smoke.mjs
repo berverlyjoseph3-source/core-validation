@@ -66,5 +66,8 @@ check('logout succeeds', r.status === 200, `${r.status}`);
 r = await call('POST', '/api/auth/refresh', { body: { refreshToken: rotated?.refreshToken } });
 check('refresh after logout is rejected', r.status === 401, `${r.status}`);
 
+r = await call('GET', '/api/auth/me', { token: rotated?.accessToken });
+check('the access token stops working after logout', r.status === 401, `${r.status} (a logged-out token must not be accepted)`);
+
 console.log(failures === 0 ? '\nAll auth checks passed.' : `\n${failures} check(s) failed.`);
 process.exit(failures === 0 ? 0 : 1);

@@ -260,7 +260,7 @@ export class ApiKeyAuthGuard {
 
       updatePromises.push(
         prisma.$executeRaw`
-          UPDATE api_keys SET last_used_at = NOW() WHERE id = ${key.id}
+          UPDATE api_keys SET last_used_at = NOW() WHERE id = ${key.id}::uuid
         `
       );
 
@@ -346,7 +346,7 @@ export class ApiKeyAuthGuard {
       // Check existing active keys
       const existingKeys = await prisma.$queryRaw<Array<{ count: string }>>`
         SELECT COUNT(*) as count FROM api_keys 
-        WHERE user_id = ${userId} AND is_active = true
+        WHERE user_id = ${userId}::uuid AND is_active = true
       `;
 
       const activeKeyCount = parseInt(existingKeys[0]?.count || '0');
@@ -394,12 +394,12 @@ export class ApiKeyAuthGuard {
           id, user_id, key_hash, key_prefix, name, 
           permissions, rate_limit, expires_at, created_at
         ) VALUES (
-          ${randomBytes.toString('hex').substring(0, 16)},
-          ${userId},
+          ${randomBytes.toString('hex').substring(0, 16)}::uuid,
+          ${userId}::uuid,
           ${keyHash},
           ${prefix},
           ${name},
-          ${JSON.stringify(permissionsToStore)},
+          ${JSON.stringify(permissionsToStore)}::jsonb,
           ${rateLimit || authConfig.apiKey.rateLimitDefault},
           ${expiresAt},
           NOW()
@@ -468,7 +468,7 @@ export class ApiKeyAuthGuard {
       // Find existing key
       const existingKey = await prisma.$queryRaw<ApiKeyRecord[]>`
         SELECT * FROM api_keys 
-        WHERE user_id = ${userId} 
+        WHERE user_id = ${userId}::uuid 
           AND key_hash = ${currentKeyHash}
           AND is_active = true
       `;
@@ -493,7 +493,7 @@ export class ApiKeyAuthGuard {
       // Check max rotations per day
       const todayRotations = await prisma.$queryRaw<Array<{ count: string }>>`
         SELECT COUNT(*) as count FROM api_keys 
-        WHERE user_id = ${userId} 
+        WHERE user_id = ${userId}::uuid 
           AND last_rotated_at >= CURRENT_DATE
       `;
 
@@ -521,7 +521,7 @@ export class ApiKeyAuthGuard {
         prisma.$executeRaw`
           UPDATE api_keys 
           SET is_active = false, revoked_at = NOW(), revoked_reason = 'rotation'
-          WHERE id = ${key.id}
+          WHERE id = ${key.id}::uuid
         `,
         prisma.$executeRaw`
           INSERT INTO api_keys (
@@ -529,12 +529,12 @@ export class ApiKeyAuthGuard {
             permissions, rate_limit, last_rotated_at, rotation_count,
             expires_at, created_at
           ) VALUES (
-            ${newRandomBytes.toString('hex').substring(0, 16)},
-            ${userId},
+            ${newRandomBytes.toString('hex').substring(0, 16)}::uuid,
+            ${userId}::uuid,
             ${newKeyHash},
             ${newPrefix},
             ${name || key.name || 'Default'},
-            ${JSON.stringify(permissionsToStore)},
+            ${JSON.stringify(permissionsToStore)}::jsonb,
             ${key.rateLimit || authConfig.apiKey.rateLimitDefault},
             NOW(),
             ${(key.rotationCount || 0) + 1},
@@ -587,14 +587,14 @@ export class ApiKeyAuthGuard {
         result = await prisma.$executeRaw`
           UPDATE api_keys 
           SET is_active = false, revoked_at = NOW(), revoked_reason = ${reason}
-          WHERE user_id = ${userId} AND key_prefix = ${keyPrefix} AND is_active = true
+          WHERE user_id = ${userId}::uuid AND key_prefix = ${keyPrefix} AND is_active = true
         `;
       } else {
         // Revoke all keys
         result = await prisma.$executeRaw`
           UPDATE api_keys 
           SET is_active = false, revoked_at = NOW(), revoked_reason = ${reason}
-          WHERE user_id = ${userId} AND is_active = true
+          WHERE user_id = ${userId}::uuid AND is_active = true
         `;
       }
 
@@ -643,7 +643,7 @@ export class ApiKeyAuthGuard {
   }> {
     const keys = await prisma.$queryRaw<ApiKeyRecord[]>`
       SELECT * FROM api_keys 
-      WHERE user_id = ${userId} AND is_active = true
+      WHERE user_id = ${userId}::uuid AND is_active = true
       ORDER BY created_at DESC
     `;
 

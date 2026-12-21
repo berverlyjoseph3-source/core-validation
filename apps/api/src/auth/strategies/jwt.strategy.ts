@@ -265,6 +265,15 @@ export class JwtStrategy {
         };
       }
 
+      // A token revoked at logout must stop working even though it has not expired yet.
+      if (payload.jti && (await this.isTokenBlacklisted(payload.jti))) {
+        return {
+          valid: false,
+          error: 'Token has been revoked',
+          errorCode: 'TOKEN_REVOKED',
+        };
+      }
+
       // Verify token binding
       if (DEFAULT_VALIDATION_OPTIONS.validateTokenBinding && payload.tb) {
         const ipAddress = req.ip || req.socket.remoteAddress || 'unknown';

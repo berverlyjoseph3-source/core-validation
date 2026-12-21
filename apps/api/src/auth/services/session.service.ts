@@ -169,7 +169,7 @@ export class SessionService {
     try {
       const trustedDevices = await prisma.$queryRaw<Array<{ count: string }>>`
         SELECT COUNT(*) as count FROM trusted_devices 
-        WHERE user_id = ${userId} AND device_hash = ${deviceFingerprint}
+        WHERE user_id = ${userId}::uuid AND device_hash = ${deviceFingerprint}
           AND is_trusted = true AND expires_at > NOW()
       `;
       
@@ -199,9 +199,9 @@ export class SessionService {
           id, user_id, device_hash, device_info, ip_address, expires_at, is_trusted, created_at
         ) VALUES (
           ${crypto.randomBytes(16).toString('hex')},
-          ${userId},
+          ${userId}::uuid,
           ${deviceFingerprint},
-          ${JSON.stringify(deviceInfo)},
+          ${JSON.stringify(deviceInfo)}::jsonb,
           ${ipAddress},
           ${expiresAt},
           true,
@@ -224,7 +224,7 @@ export class SessionService {
     try {
       await prisma.$executeRaw`
         UPDATE trusted_devices SET is_trusted = false 
-        WHERE user_id = ${userId} AND device_hash = ${deviceFingerprint}
+        WHERE user_id = ${userId}::uuid AND device_hash = ${deviceFingerprint}
       `;
       
       logger.info({ userId, deviceFingerprint }, 'Device trust revoked');
@@ -255,7 +255,7 @@ export class SessionService {
       }>>`
         SELECT device_hash, device_info, ip_address, last_used_at, expires_at, is_trusted
         FROM trusted_devices
-        WHERE user_id = ${userId} AND is_trusted = true AND expires_at > NOW()
+        WHERE user_id = ${userId}::uuid AND is_trusted = true AND expires_at > NOW()
         ORDER BY last_used_at DESC
       `;
 
@@ -380,7 +380,7 @@ export class SessionService {
       const activity = await prisma.$queryRaw<SessionActivity[]>`
         SELECT session_id, user_id, action, ip_address, user_agent, timestamp, metadata
         FROM session_activity
-        WHERE user_id = ${userId}
+        WHERE user_id = ${userId}::uuid
         ORDER BY timestamp DESC
         LIMIT ${limit}
       `;
@@ -410,12 +410,12 @@ export class SessionService {
         ) VALUES (
           ${crypto.randomBytes(16).toString('hex')},
           ${sessionId},
-          ${userId},
+          ${userId}::uuid,
           ${action},
           ${ipAddress},
           ${userAgent},
           NOW(),
-          ${metadata ? JSON.stringify(metadata) : null}
+          ${metadata ? JSON.stringify(metadata) : null}::jsonb
         )
       `;
     } catch (error) {
@@ -535,11 +535,11 @@ export class SessionService {
           id, user_id, session_id, type, severity, details, ip_address, timestamp
         ) VALUES (
           ${crypto.randomBytes(16).toString('hex')},
-          ${alert.userId},
+          ${alert.userId}::uuid,
           ${alert.sessionId},
           ${alert.type},
           ${alert.severity},
-          ${alert.details},
+          ${alert.details}::jsonb,
           ${alert.ipAddress},
           NOW()
         )

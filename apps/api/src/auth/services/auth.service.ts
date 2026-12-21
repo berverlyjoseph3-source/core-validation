@@ -179,7 +179,7 @@ export class AuthService {
         id, user_id, current_token_hash, previous_token_hash, 
         rotation_count, created_at, last_rotated_at, expires_at, is_revoked
       ) VALUES (
-        ${familyId}, ${userId}, ${tokenHash}, NULL, 
+        ${familyId}, ${userId}::uuid, ${tokenHash}, NULL, 
         0, NOW(), NOW(), ${expiresAt}, false
       )
       RETURNING *
@@ -388,7 +388,7 @@ export class AuthService {
       await prisma.$executeRaw`
         UPDATE token_families 
         SET is_revoked = true, revoked_reason = ${reason}
-        WHERE id = ${familyId} AND user_id = ${userId}
+        WHERE id = ${familyId} AND user_id = ${userId}::uuid
       `;
 
       // Clear from Redis
@@ -411,7 +411,7 @@ export class AuthService {
       await prisma.$executeRaw`
         UPDATE token_families 
         SET is_revoked = true, revoked_reason = ${reason}
-        WHERE user_id = ${userId} AND is_revoked = false
+        WHERE user_id = ${userId}::uuid AND is_revoked = false
       `;
 
       // Clear all user sessions
@@ -525,7 +525,7 @@ export class AuthService {
       }>>`
         SELECT id, rotation_count, created_at, last_rotated_at, is_revoked
         FROM token_families
-        WHERE user_id = ${userId}
+        WHERE user_id = ${userId}::uuid
         ORDER BY created_at DESC
       `;
 

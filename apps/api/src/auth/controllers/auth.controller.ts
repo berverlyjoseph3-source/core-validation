@@ -153,6 +153,21 @@ export class AuthController {
    * POST /api/auth/logout
    * Logout user (revoke current session)
    */
+  /**
+   * Blacklists the access token that made this request until it would have expired,
+   * so it cannot be used again after logout.
+   */
+  private static async revokeCurrentAccessToken(req: Request): Promise<void> {
+    const accessToken = JwtStrategy.extractTokenFromRequest(req);
+    if (!accessToken) return;
+
+    const payload = JwtStrategy.decodeToken(accessToken);
+    if (!payload?.jti) return;
+
+    const expiresAt = payload.exp ? new Date(payload.exp * 1000) : undefined;
+    await JwtStrategy.blacklistToken(payload.jti, 'logout', expiresAt);
+  }
+
   static async logout(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const refreshToken = req.cookies?.refresh_token;
@@ -160,6 +175,8 @@ export class AuthController {
       if (refreshToken) {
         await AuthService.logout(refreshToken);
       }
+
+      await AuthController.revokeCurrentAccessToken(req);
 
       // Clear refresh token cookie
       res.clearCookie('refresh_token');
@@ -192,6 +209,7 @@ export class AuthController {
       }
 
       const result = await AuthService.logoutAll(req.user.id);
+      await AuthController.revokeCurrentAccessToken(req);
 
       if (result.success) {
         res.clearCookie('refresh_token');
