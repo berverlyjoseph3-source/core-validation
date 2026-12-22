@@ -5,6 +5,7 @@ import { randomBytes, createHash } from 'crypto';
 import { authConfig } from '../../config/auth.config';
 import { prisma } from '../../db/client';
 import { UserRepository } from '../../db/repositories/user.repository';
+import { TeamRepository } from '../../db/repositories/team.repository';
 import { logger } from '../../utils/logger';
 import type { JwtPayload, AuthResponse, SessionInfo } from '../dto/auth.dto';
 import type { RegisterDto, LoginDto } from '../dto/auth.dto';
@@ -612,6 +613,14 @@ export class AuthService {
         apiKeyHash,
         apiKeyPrefix,
       });
+
+      // If a workspace owner invited this email before the account existed, join them now.
+      // A failure here must not block registration.
+      try {
+        await TeamRepository.acceptPendingInvitations(user.id, user.email);
+      } catch (error) {
+        logger.warn({ error, userId: user.id }, 'Could not accept pending team invitations');
+      }
 
       // Generate tokens with rotation support
       const accessToken = this.generateAccessToken(user.id, user.email, user.role, user.planId);
