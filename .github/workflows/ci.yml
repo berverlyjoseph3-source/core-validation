@@ -6,7 +6,7 @@ on:
 
 jobs:
   api:
-    name: API (type check, migrations, boot)
+    name: API (type check, migrations, boot, smoke tests)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -55,7 +55,9 @@ jobs:
         run: npx tsc --noEmit
       - name: Apply database migrations
         run: npx prisma migrate deploy
-      - name: Build and boot the API, then call /health
+      - name: Check raw SQL against the migrated schema
+        run: python3 scripts/check-raw-sql.py
+      - name: Build and boot the API, then run the smoke tests
         run: |
           npm run build
           node dist/index.js > api.log 2>&1 &
@@ -63,18 +65,35 @@ jobs:
             curl -sf localhost:3000/health > /dev/null && break
             sleep 1
           done
-          curl -sf localhost:3000/health | tee health.json
-          grep -q '"database":"connected"' health.json
+          if ! curl -sf localhost:3000/health | tee health.json; then
+            echo "The API did not answer /health. Its log:"; cat api.log; exit 1
+          fi
+          grep -q '"database":"connected"' health.json || { echo "The API is up but the database is not connected"; exit 1; }
           curl -sf localhost:3000/health/ready
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3000/nope)" = "404"
-          echo "--- auth smoke test"
-          BASE_URL=http://localhost:3000 node scripts/auth-smoke.mjs
-          # The smoke test used up the registration limit for this IP; reset it for the next test.
-          node -e "const Redis=require('ioredis');const r=new Redis(process.env.REDIS_URL);r.flushall().then(()=>r.quit())"
-          echo "--- frontend login code against the live API"
+
+          reset_rate_limits() {
+            node -e "const Redis=require('ioredis');const r=new Redis(process.env.REDIS_URL);r.flushall().then(()=>r.quit())"
+          }
+          run_smoke() {
+            echo "--- $1"
+            if ! BASE_URL=http://localhost:3000 node "scripts/$1"; then
+              echo "--- $1 failed. API log:"
+              tail -60 logs/combined.log 2>/dev/null || tail -60 api.log
+              exit 1
+            fi
+            reset_rate_limits
+          }
+          run_smoke auth-smoke.mjs
+          run_smoke team-smoke.mjs
+
+          echo "--- frontend code against the live API"
           cd ../frontend
           npm install
-          VITE_API_URL=http://localhost:3000 VITE_API_CONTRACT=1 npx vitest run src/store/auth.store.contract.test.ts
+          for t in src/store/auth.store.contract.test.ts src/store/team.store.contract.test.ts; do
+            VITE_API_URL=http://localhost:3000 VITE_API_CONTRACT=1 npx vitest run "$t"
+            (cd ../api && reset_rate_limits)
+          done
       - name: Show API log when something failed
         if: failure()
         run: cat api.log logs/combined.log 2>/dev/null | tail -80 || true

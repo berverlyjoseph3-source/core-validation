@@ -24,7 +24,8 @@
     "zustand": "^4.4.7",
     "@hookform/resolvers": "^3.3.4",
     "react-hook-form": "^7.48.2",
-    "zod": "^3.22.4"
+    "zod": "^3.22.4",
+    "date-fns": "^3.0.6"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",

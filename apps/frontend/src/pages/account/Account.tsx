@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/auth.store';
 
 // Temporary landing place after sign-in. The real dashboard replaces this
@@ -21,6 +21,9 @@ const AccountPage: React.FC = () => {
         <div><dt className="inline font-semibold">Plan: </dt><dd className="inline">{user?.planId}</dd></div>
         <div><dt className="inline font-semibold">Role: </dt><dd className="inline">{user?.role}</dd></div>
       </dl>
+      <p className="mb-6">
+        <Link to="/team" className="text-primary-600 hover:underline">Manage your team</Link>
+      </p>
       <button
         type="button"
         onClick={handleLogout}
