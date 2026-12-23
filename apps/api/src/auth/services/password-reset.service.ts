@@ -198,6 +198,11 @@ export class PasswordResetService {
   /**
    * Create email verification token for new user
    */
+  /** Verification links carry the raw token; only its SHA-256 hash is stored. */
+  private static hashVerificationToken(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
   static async createEmailVerificationToken(userId: string, email: string): Promise<string | null> {
     try {
       // Invalidate existing tokens
@@ -212,7 +217,8 @@ export class PasswordResetService {
         },
       });
 
-      // Create new verification token
+      // Create new verification token. Only a hash is stored, so a copy of the
+      // database cannot be used to verify someone else's address.
       const token = this.generateToken();
       const expiresAt = addHours(new Date(), 168); // 7 days expiry
 
@@ -220,15 +226,19 @@ export class PasswordResetService {
         data: {
           userId,
           email,
-          token,
+          token: this.hashVerificationToken(token),
           expiresAt,
         },
       });
 
-      // Send verification email
+      // Send verification email. The token is already saved, so a mail failure must not
+      // lose it: the user can ask for a new link, and the failure is logged.
       const verificationLink = `${process.env.APP_URL}/verify-email?token=${token}`;
-      
-      await EmailService.sendEmailVerification(email, email.split('@')[0], verificationLink, 7);
+      try {
+        await EmailService.sendEmailVerification(email, email.split('@')[0], verificationLink, 7);
+      } catch (mailError) {
+        logger.warn({ error: mailError, userId }, 'Verification email could not be sent');
+      }
 
       logger.info({ userId, email }, 'Email verification token created');
 
@@ -247,7 +257,7 @@ export class PasswordResetService {
       // Find valid token
       const verificationToken = await prisma.emailVerificationToken.findFirst({
         where: {
-          token,
+          token: this.hashVerificationToken(token),
           usedAt: null,
           expiresAt: { gt: new Date() },
         },
@@ -255,6 +265,13 @@ export class PasswordResetService {
           user: true,
         },
       });
+
+      // The link proves control of the address it was sent to, so it only counts
+      // while that is still the account's address.
+      if (verificationToken && verificationToken.user.email.toLowerCase() !== verificationToken.email.toLowerCase()) {
+        logger.warn({ userId: verificationToken.userId }, 'Verification token does not match the account email');
+        return { success: false, error: 'Invalid or expired verification link. Please request a new one.' };
+      }
 
       if (!verificationToken) {
         logger.warn({ tokenPrefix: token.substring(0, 8) }, 'Invalid or expired email verification token');
@@ -264,22 +281,25 @@ export class PasswordResetService {
         };
       }
 
-      // Mark user as verified
-      await prisma.user.update({
-        where: { id: verificationToken.userId },
-        data: {
-          isEmailVerified: true,
-          emailVerifiedAt: new Date(),
-        },
+      // Use the token and verify the user in one transaction. Claiming the token first
+      // (only while unused) means two clicks at the same moment cannot both succeed.
+      const claimed = await prisma.$transaction(async (tx) => {
+        const used = await tx.emailVerificationToken.updateMany({
+          where: { id: verificationToken.id, usedAt: null },
+          data: { usedAt: new Date() },
+        });
+        if (used.count !== 1) return false;
+
+        await tx.user.update({
+          where: { id: verificationToken.userId },
+          data: { isEmailVerified: true, emailVerifiedAt: new Date() },
+        });
+        return true;
       });
 
-      // Mark token as used
-      await prisma.emailVerificationToken.update({
-        where: { id: verificationToken.id },
-        data: {
-          usedAt: new Date(),
-        },
-      });
+      if (!claimed) {
+        return { success: false, error: 'Invalid or expired verification link. Please request a new one.' };
+      }
 
       logger.info({ userId: verificationToken.userId, email: verificationToken.email }, 'Email verified successfully');
 

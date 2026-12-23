@@ -1,3 +1,5 @@
+> **Superseded in part by TEAM-3-HARDENING-README.md** (organization-scoped routes, invitation acceptance flow).
+
 # UPCATERS feature 2: Team and Organizations
 
 Built on top of your `main` (Core 0 + Auth). Put it on its own branch first, let GitHub test it, then merge.

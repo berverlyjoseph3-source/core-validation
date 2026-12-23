@@ -1,4 +1,4 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { type SendMailOptions, type Transporter } from 'nodemailer';
 import { logger } from '../utils/logger';
 import { prisma } from '../db/client';
 
@@ -17,8 +17,31 @@ export interface SendGridConfig {
   fromName: string;
 }
 
+// Email data often contains one-time links (verification, invitation, password reset).
+// Those links are credentials, so they must not be copied into the email log table or
+// the application log; keep everything else for the audit trail.
+function redactSensitiveData(data: Record<string, any> | undefined): Record<string, any> | undefined {
+  if (!data) return data;
+  const redacted: Record<string, any> = {};
+  for (const [key, value] of Object.entries(data)) {
+    redacted[key] = /link|url|token/i.test(key) ? '[redacted]' : value;
+  }
+  return redacted;
+}
+
+const EMAIL_STATUS = { pending: 'PENDING', sent: 'SENT', failed: 'FAILED' } as const;
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export class EmailService {
-  private static transporter: nodemailer.Transporter | null = null;
+  private static transporter: Transporter | null = null;
   private static fromEmail: string = process.env.FROM_EMAIL || 'noreply@aiagentplatform.com';
   private static fromName: string = process.env.FROM_NAME || 'AI Agent Platform';
 
@@ -56,7 +79,7 @@ export class EmailService {
       year: new Date().getFullYear(),
     });
 
-    const mailOptions: nodemailer.SendMailOptions = {
+    const mailOptions: SendMailOptions = {
       from: `"${this.fromName}" <${this.fromEmail}>`,
       to: toAddresses,
       subject: options.subject,
@@ -71,7 +94,7 @@ export class EmailService {
           to: toAddresses,
           subject: options.subject,
           template: options.template,
-          data: options.data,
+          data: redactSensitiveData(options.data),
         }, 'Email would be sent (no transporter configured)');
         
         // Store in database for audit
@@ -93,7 +116,7 @@ export class EmailService {
     }
   }
 
-  private static async storeEmail(options: EmailOptions, status: string, messageId?: string, error?: string): Promise<void> {
+  private static async storeEmail(options: EmailOptions, status: keyof typeof EMAIL_STATUS, messageId?: string, error?: string): Promise<void> {
     try {
       await prisma.emailQueue.create({
         data: {
@@ -101,8 +124,8 @@ export class EmailService {
           toName: options.toName,
           subject: options.subject,
           template: options.template,
-          templateData: options.data,
-          status: status as any,
+          templateData: redactSensitiveData(options.data) ?? {},
+          status: EMAIL_STATUS[status],
           sentAt: status === 'sent' ? new Date() : undefined,
           errorMessage: error,
         },
@@ -277,6 +300,29 @@ export class EmailService {
         </body>
         </html>
       `,
+
+      // Every value below is escaped: the workspace and inviter names are chosen by users,
+      // and this email goes to someone else.
+      'team_invitation': (d) => `
+        <!DOCTYPE html>
+        <html>
+        <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Workspace invitation</title></head>
+        <body style="font-family: 'Inter', Arial, sans-serif; margin: 0; padding: 0; background: #f8fafc;">
+          <div style="max-width: 600px; margin: 0 auto; padding: 40px 20px;">
+            <div style="background: white; border-radius: 16px; padding: 32px;">
+              <h1 style="font-size: 24px; color: #1e293b; margin: 0 0 16px;">You have been invited to ${escapeHtml(d.organizationName)}</h1>
+              <p style="font-size: 16px; color: #334155; line-height: 1.6;">
+                ${escapeHtml(d.inviterName)} invited you to join <strong>${escapeHtml(d.organizationName)}</strong> as ${escapeHtml(d.role)}.
+                Sign in (or create an account) with this email address, verify it, then accept the invitation.
+              </p>
+              <p style="text-align: center; margin: 24px 0;">
+                <a href="${escapeHtml(d.invitationLink)}" style="display: inline-block; background: #3b82f6; color: white; padding: 14px 32px; text-decoration: none; border-radius: 8px; font-weight: 600;">View invitation</a>
+              </p>
+              <p style="font-size: 14px; color: #64748b;">This invitation expires in ${escapeHtml(String(d.expiresInDays))} days. If you were not expecting it, ignore this email.</p>
+            </div>
+          </div>
+        </body>
+        </html>`,
 
       'email_verification': (d) => `
         <!DOCTYPE html>
@@ -836,6 +882,22 @@ export class EmailService {
       subject: 'Your Password Was Changed',
       template: 'password_changed',
       data: { recipientName: name, changedAt: new Date().toISOString() },
+    });
+  }
+
+  static async sendTeamInvitation(
+    to: string,
+    inviterName: string,
+    organizationName: string,
+    role: string,
+    invitationLink: string,
+    expiresInDays: number = 7,
+  ): Promise<{ success: boolean; messageId?: string; error?: string }> {
+    return this.sendEmail({
+      to,
+      subject: `You have been invited to ${organizationName}`,
+      template: 'team_invitation',
+      data: { inviterName, organizationName, role, invitationLink, expiresInDays },
     });
   }
 
