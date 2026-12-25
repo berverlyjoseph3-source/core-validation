@@ -855,7 +855,7 @@ export class EmailService {
   }
 
   // Public API methods
-  static async sendWelcomeEmail(to: string, name: string, dashboardUrl: string): Promise<{ success: boolean; messageId?: string }> {
+  static async sendWelcomeEmail(to: string, name: string, dashboardUrl: string): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to,
       toName: name,
@@ -865,7 +865,7 @@ export class EmailService {
     });
   }
 
-  static async sendPasswordResetEmail(to: string, name: string, resetLink: string, expiresInHours: number = 1): Promise<{ success: boolean; messageId?: string }> {
+  static async sendPasswordResetEmail(to: string, name: string, resetLink: string, expiresInHours: number = 1): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to,
       toName: name,
@@ -875,7 +875,7 @@ export class EmailService {
     });
   }
 
-  static async sendPasswordChangedEmail(to: string, name: string): Promise<{ success: boolean; messageId?: string }> {
+  static async sendPasswordChangedEmail(to: string, name: string): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to,
       toName: name,
@@ -901,7 +901,7 @@ export class EmailService {
     });
   }
 
-  static async sendEmailVerification(to: string, name: string, verificationLink: string, expiresInDays: number = 7): Promise<{ success: boolean; messageId?: string }> {
+  static async sendEmailVerification(to: string, name: string, verificationLink: string, expiresInDays: number = 7): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to,
       toName: name,
@@ -911,7 +911,7 @@ export class EmailService {
     });
   }
 
-  static async sendInvoiceEmail(to: string, name: string, invoiceNumber: string, amount: number, date: Date, pdfUrl?: string): Promise<{ success: boolean; messageId?: string }> {
+  static async sendInvoiceEmail(to: string, name: string, invoiceNumber: string, amount: number, date: Date, pdfUrl?: string): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to,
       toName: name,
@@ -921,7 +921,7 @@ export class EmailService {
     });
   }
 
-  static async sendPaymentFailureEmail(to: string, name: string, amount: number, errorMessage: string, retryUrl: string): Promise<{ success: boolean; messageId?: string }> {
+  static async sendPaymentFailureEmail(to: string, name: string, amount: number, errorMessage: string, retryUrl: string): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to,
       toName: name,
@@ -931,7 +931,7 @@ export class EmailService {
     });
   }
 
-  static async sendUsageWarningEmail(to: string, name: string, metric: string, used: number, limit: number, percentage: number, resetDate: Date, upgradeUrl: string): Promise<{ success: boolean; messageId?: string }> {
+  static async sendUsageWarningEmail(to: string, name: string, metric: string, used: number, limit: number, percentage: number, resetDate: Date, upgradeUrl: string): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to,
       toName: name,
@@ -961,7 +961,7 @@ export class EmailService {
     };
     dashboardUrl?: string;
     billingUrl?: string;
-  }): Promise<{ success: boolean; messageId?: string }> {
+  }): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to: data.to,
       toName: data.name,
@@ -996,7 +996,7 @@ export class EmailService {
     byAgent: Record<string, number>;
     dashboardUrl?: string;
     unsubscribeUrl?: string;
-  }): Promise<{ success: boolean; messageId?: string }> {
+  }): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to: data.to,
       toName: data.name,
@@ -1031,7 +1031,7 @@ export class EmailService {
     byAgent: Record<string, number>;
     dashboardUrl?: string;
     unsubscribeUrl?: string;
-  }): Promise<{ success: boolean; messageId?: string }> {
+  }): Promise<{ success: boolean; messageId?: string; error?: string }> {
     return this.sendEmail({
       to: data.to,
       toName: data.name,

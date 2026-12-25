@@ -7,6 +7,10 @@ import { errorHandler } from './middleware/error-handler';
 import healthRoutes from './routes/health.routes';
 import authRoutes from './routes/auth.routes';
 import teamRoutes from './routes/team.routes';
+import crmRoutes from './routes/crm.routes';
+import leadsRoutes from './routes/leads.routes';
+import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
+import { requireOrganizationRole } from './middleware/organization-context.middleware';
 
 // Builds the Express application without starting a server, so tests can
 // import it directly. index.ts is the only place that calls listen().
@@ -27,6 +31,11 @@ export function createApp() {
   app.use('/health', healthRoutes);
   app.use('/api/auth', authRoutes);
   app.use('/api/team', teamRoutes);
+
+  // Organization-owned data: every request is checked against the caller's membership in :orgId.
+  const asMember = [JwtAuthGuard.protect, requireOrganizationRole('MEMBER')];
+  app.use('/api/organizations/:orgId/crm', ...asMember, crmRoutes);
+  app.use('/api/organizations/:orgId/leads', ...asMember, leadsRoutes);
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ success: false, error: 'Not found', code: 'NOT_FOUND' });

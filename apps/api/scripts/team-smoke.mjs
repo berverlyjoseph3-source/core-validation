@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 // emailed verification link, and (in one test) let an invitation expire.
 const { PasswordResetService } = require('../dist/auth/services/password-reset.service.js');
 const { prisma } = require('../dist/db/client.js');
+const { TeamRepository } = require('../dist/db/repositories/team.repository.js');
 
 const BASE = process.env.BASE_URL || 'http://localhost:3000';
 const stamp = Date.now();
@@ -264,6 +265,37 @@ try {
   check('a removed person can be invited again', reinvite.status === 201 && reinvite.json?.data?.status === 'INVITED', `${reinvite.status} ${short(reinvite.json)}`);
   r = await call('POST', '/api/team/invitations/accept', { token: admin.token, body: { token: reinvite.inviteToken } });
   check('and rejoins by accepting, with the new role', r.status === 200 && r.json?.data?.role === 'MEMBER', `${r.status} ${short(r.json)}`);
+
+  console.log('\n# Invitation claim races (the final claim re-checks everything)');
+  const claimOf = (invitation, user, token = invitation.inviteToken) =>
+    TeamRepository.claimPendingInvitation(prisma, { membershipId: invitation.membershipId, token, email: user.email, userId: user.id });
+  const statusOf = async (invitation) => (await prisma.membership.findUnique({ where: { id: invitation.membershipId } })).status;
+
+  const lateEmail2 = `claim-expiry-${stamp}@example.com`;
+  const lateInvite = await invite(owner, ownerOrg.id, lateEmail2, 'MEMBER');
+  const lateUser = await registerVerified('claim-expiry', lateEmail2);
+  // The lookup sees a valid invitation, which then expires before the claim happens.
+  await prisma.membership.update({ where: { id: lateInvite.membershipId }, data: { expiresAt: new Date(Date.now() - 1000) } });
+  check('an invitation that expires between lookup and claim is refused', (await claimOf(lateInvite, lateUser)) === false);
+  check('and stays pending, with nobody added', (await statusOf(lateInvite)) === 'INVITED');
+
+  const renewEmail = `claim-renew-${stamp}@example.com`;
+  const firstInvite = await invite(owner, ownerOrg.id, renewEmail, 'MEMBER');
+  const renewUser = await registerVerified('claim-renew', renewEmail);
+  const secondInvite = await invite(owner, ownerOrg.id, renewEmail, 'ADMIN'); // renewed: the first link is now dead
+  check('a claim with the token of a renewed (replaced) invitation is refused', (await claimOf(firstInvite, renewUser, firstInvite.inviteToken)) === false);
+  check('a claim with the wrong email is refused', (await claimOf(secondInvite, bystander)) === false);
+
+  const crowdSize = 10;
+  const results = await Promise.all(Array.from({ length: crowdSize }, () => claimOf(secondInvite, renewUser, secondInvite.inviteToken)));
+  check(`${crowdSize} simultaneous claims of one invitation: exactly one wins`, results.filter(Boolean).length === 1, JSON.stringify(results));
+  check('the winner joined with the role from the renewed invitation', (await prisma.membership.findUnique({ where: { id: secondInvite.membershipId } })).role === 'ADMIN');
+
+  const declineEmail = `claim-decline-${stamp}@example.com`;
+  const declinedInvite = await invite(owner, ownerOrg.id, declineEmail, 'MEMBER');
+  const declineUser = await registerVerified('claim-decline', declineEmail);
+  await call('POST', `/api/team/invitations/${declinedInvite.membershipId}/decline`, { token: declineUser.token });
+  check('a claim on a declined invitation is refused', (await claimOf(declinedInvite, declineUser)) === false);
 } catch (error) {
   console.log(`FAIL  the test run stopped early: ${error.message}`);
   failures += 1;

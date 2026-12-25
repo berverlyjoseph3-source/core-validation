@@ -48,9 +48,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install
+      - run: npm ci
       - name: Generate Prisma client
         run: npx prisma generate
+      - name: Validate the Prisma schema
+        run: npx prisma validate
       - name: Audit production dependencies (fails on high or critical)
         run: npm audit --omit=dev --omit=optional --omit=peer --audit-level=high
       - name: Type check
@@ -59,6 +61,8 @@ jobs:
         run: npx prisma migrate deploy
       - name: Check raw SQL against the migrated schema
         run: python3 scripts/check-raw-sql.py
+      - name: Check the migrated database matches schema.prisma
+        run: python3 scripts/check-schema-drift.py
       - name: Build and boot the API, then run the smoke tests
         run: |
           npm run build
@@ -88,11 +92,13 @@ jobs:
           }
           run_smoke auth-smoke.mjs
           run_smoke team-smoke.mjs
+          run_smoke verification-smoke.mjs
+          run_smoke crm-smoke.mjs
 
           echo "--- frontend code against the live API"
           cd ../frontend
-          npm install
-          for t in src/store/auth.store.contract.test.ts src/store/team.store.contract.test.ts; do
+          npm ci
+          for t in src/store/auth.store.contract.test.ts src/store/team.store.contract.test.ts src/store/crm.store.contract.test.ts; do
             VITE_API_URL=http://localhost:3000 VITE_API_CONTRACT=1 npx vitest run "$t"
             (cd ../api && reset_rate_limits)
           done
@@ -111,7 +117,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install
+      - run: npm ci
       - name: Audit production dependencies (fails on high or critical)
         run: npm audit --omit=dev --audit-level=high
       - name: Type check

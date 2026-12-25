@@ -1,6 +1,7 @@
 import { UserRepository } from '../../db/repositories/user.repository';
 import { Request, Response } from 'express';
 import { AuthService } from '../services/auth.service';
+import { PasswordResetService } from '../services/password-reset.service';
 import { GoogleOAuthService } from '../services/google-oauth.service';
 import { SessionService } from '../services/session.service';
 import { JwtStrategy } from '../strategies/jwt.strategy';
@@ -166,6 +167,17 @@ export class AuthController {
 
     const expiresAt = payload.exp ? new Date(payload.exp * 1000) : undefined;
     await JwtStrategy.blacklistToken(payload.jti, 'logout', expiresAt);
+  }
+
+  static async resendVerification(req: AuthenticatedRequest, res: Response): Promise<void> {
+    try {
+      const outcome = await PasswordResetService.resendVerification(req.user!.email);
+      const { status, body } = PasswordResetService.describeResendOutcome(outcome, 'own_account');
+      res.status(status).json(body);
+    } catch (error) {
+      logger.error({ error }, 'Resend verification controller error');
+      res.status(500).json({ success: false, error: 'Internal server error' });
+    }
   }
 
   static async logout(req: AuthenticatedRequest, res: Response): Promise<void> {

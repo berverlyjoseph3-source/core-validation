@@ -59,6 +59,9 @@ interface TeamState {
   error: string | null;
 
   fetchWorkspace: () => Promise<void>;
+  // The organization other features (CRM, Leads...) act on: loads the user's organizations if
+  // needed and returns the selected one, or null when it cannot be determined.
+  ensureOrganization: () => Promise<string | null>;
   selectOrganization: (organizationId: string) => Promise<void>;
   inviteMember: (email: string, role: 'admin' | 'member') => Promise<string | null>;
   updateRole: (membershipId: string, role: 'admin' | 'member') => Promise<void>;
@@ -111,6 +114,16 @@ export const useTeamStore = create<TeamState>()(
           } catch (err) {
             set({ isLoading: false, error: errorMessage(err, 'Failed to load workspace') });
           }
+        },
+
+        ensureOrganization: async () => {
+          if (get().currentOrganizationId) return get().currentOrganizationId;
+          try {
+            await loadOrganizations();
+          } catch (err) {
+            set({ error: errorMessage(err, 'Failed to load workspaces') });
+          }
+          return get().currentOrganizationId;
         },
 
         selectOrganization: async (organizationId) => {

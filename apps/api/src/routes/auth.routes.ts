@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { AuthController } from '../auth/controllers/auth.controller';
+import { PasswordResetService } from '../auth/services/password-reset.service';
 import { JwtAuthGuard, AuthenticatedRequest } from '../auth/guards/jwt-auth.guard';
 import { ApiKeyAuthGuard } from '../auth/guards/api-key-auth.guard';
 import { RolesGuard, Permission } from '../auth/guards/roles.guard';
@@ -276,12 +277,10 @@ router.post(
  */
 router.post(
   '/resend-verification',
+  // Each request sends an email, so keep it to a handful per hour.
+  RateLimitMiddleware.limiter({ windowMs: 60 * 60 * 1000, maxRequests: 5 }),
   JwtAuthGuard.protect,
-  async (req: AuthenticatedRequest, res: Response) => {
-    const { PasswordResetService } = require('../auth/services/password-reset.service');
-    const result = await PasswordResetService.resendVerification(req.user!.email);
-    res.json(result);
-  }
+  AuthController.resendVerification
 );
 
 /**
@@ -292,9 +291,7 @@ router.get(
   '/verify-email',
   RateLimitMiddleware.relaxed(),
   async (req, res) => {
-    const { token } = req.query;
-    const { PasswordResetService } = require('../auth/services/password-reset.service');
-    const result = await PasswordResetService.verifyEmail(token as string);
+    const result = await PasswordResetService.verifyEmail(req.query.token);
     
     if (result.success) {
       res.redirect(`${process.env.APP_URL}/login?email_verified=true`);
