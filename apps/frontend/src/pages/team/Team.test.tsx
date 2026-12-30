@@ -148,6 +148,17 @@ describe('Team page', () => {
       expect((await screen.findByLabelText('Invitation link') as HTMLInputElement).value).toContain('/invitations/accept?token=abc');
     });
 
+    it('tells the inviter when the email could not be sent, so the link must be shared by hand', async () => {
+      inviteMember.mockImplementationOnce(async () => {
+        useTeamStore.setState({ lastInviteEmailDelivered: false } as never);
+        return 'https://app.example.com/invitations/accept?token=abc';
+      });
+      render(<TeamPage />);
+      openAndSend('new@example.com');
+      expect(await screen.findByText(/We could not send the email to new@example.com/)).toBeTruthy();
+      expect((await screen.findByLabelText('Invitation link') as HTMLInputElement).value).toContain('token=abc');
+    });
+
     it('shows the reason when an invite is rejected', async () => {
       inviteMember.mockImplementationOnce(async () => {
         useTeamStore.setState({ error: 'Cannot invite: this person is already a member of the workspace' });

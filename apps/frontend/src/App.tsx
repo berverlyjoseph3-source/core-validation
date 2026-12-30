@@ -16,6 +16,9 @@ const OAuthCallbackPage = lazy(() => import('./pages/auth/OAuthCallback'));
 const AccountPage = lazy(() => import('./pages/account/Account'));
 const TeamPage = lazy(() => import('./pages/team/Team'));
 const AcceptInvitationPage = lazy(() => import('./pages/team/AcceptInvitation'));
+const VerifyEmailPage = lazy(() => import('./pages/auth/VerifyEmail'));
+const CrmPage = lazy(() => import('./pages/crm/CRM'));
+const LeadsPage = lazy(() => import('./pages/leads/Leads'));
 
 // Core shell. Each recovered feature adds its own routes here.
 export const App: React.FC = () => {
@@ -40,10 +43,13 @@ export const App: React.FC = () => {
           <Route path="/register" element={<PublicRoute><RegisterPage /></PublicRoute>} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/auth/callback" element={<OAuthCallbackPage />} />
 
           <Route path="/dashboard" element={<ProtectedRoute><AccountPage /></ProtectedRoute>} />
           <Route path="/team" element={<ProtectedRoute><Layout><TeamPage /></Layout></ProtectedRoute>} />
+          <Route path="/crm" element={<ProtectedRoute><Layout><CrmPage /></Layout></ProtectedRoute>} />
+          <Route path="/leads" element={<ProtectedRoute><Layout><LeadsPage /></Layout></ProtectedRoute>} />
           <Route path="/invitations/accept" element={<ProtectedRoute><AcceptInvitationPage /></ProtectedRoute>} />
 
           <Route path="*" element={<Navigate to="/" replace />} />

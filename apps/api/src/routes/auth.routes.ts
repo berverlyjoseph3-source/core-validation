@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { AuthController } from '../auth/controllers/auth.controller';
+import { PasswordResetService } from '../auth/services/password-reset.service';
 import { JwtAuthGuard, AuthenticatedRequest } from '../auth/guards/jwt-auth.guard';
 import { ApiKeyAuthGuard } from '../auth/guards/api-key-auth.guard';
 import { RolesGuard, Permission } from '../auth/guards/roles.guard';
@@ -276,30 +277,45 @@ router.post(
  */
 router.post(
   '/resend-verification',
+  // Each request sends an email, so keep it to a handful per hour.
+  RateLimitMiddleware.limiter({ windowMs: 60 * 60 * 1000, maxRequests: 5 }),
   JwtAuthGuard.protect,
-  async (req: AuthenticatedRequest, res: Response) => {
-    const { PasswordResetService } = require('../auth/services/password-reset.service');
-    const result = await PasswordResetService.resendVerification(req.user!.email);
-    res.json(result);
-  }
+  AuthController.resendVerification
 );
 
 /**
  * GET /api/auth/verify-email
- * Verify email with token
+ * Links from emails sent before verification moved to a confirmation page still arrive here. This
+ * only forwards to that page and never verifies: mail scanners open links automatically, and a link
+ * that changes something on a plain GET would be used up before the person ever sees it.
  */
 router.get(
   '/verify-email',
   RateLimitMiddleware.relaxed(),
-  async (req, res) => {
-    const { token } = req.query;
-    const { PasswordResetService } = require('../auth/services/password-reset.service');
-    const result = await PasswordResetService.verifyEmail(token as string);
-    
-    if (result.success) {
-      res.redirect(`${process.env.APP_URL}/login?email_verified=true`);
+  (req, res) => {
+    const token = req.query.token;
+    if (typeof token === 'string' && token.length > 0 && token.length <= 200) {
+      res.redirect(`${process.env.APP_URL}/verify-email?token=${encodeURIComponent(token)}`);
     } else {
       res.redirect(`${process.env.APP_URL}/login?error=email_verification_failed`);
+    }
+  }
+);
+
+/**
+ * POST /api/auth/verify-email
+ * Verify an email address with the token from the emailed link. This is what the confirmation page
+ * calls when the person presses the button.
+ */
+router.post(
+  '/verify-email',
+  RateLimitMiddleware.limiter({ windowMs: 15 * 60 * 1000, maxRequests: 30 }),
+  async (req, res) => {
+    const result = await PasswordResetService.verifyEmail(req.body?.token);
+    if (result.success) {
+      res.json({ success: true, message: 'Your email address is verified.' });
+    } else {
+      res.status(400).json({ success: false, error: result.error });
     }
   }
 );

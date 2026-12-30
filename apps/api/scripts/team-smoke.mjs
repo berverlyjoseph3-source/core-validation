@@ -10,6 +10,9 @@ const require = createRequire(import.meta.url);
 // emailed verification link, and (in one test) let an invitation expire.
 const { PasswordResetService } = require('../dist/auth/services/password-reset.service.js');
 const { prisma } = require('../dist/db/client.js');
+const { TeamRepository } = require('../dist/db/repositories/team.repository.js');
+const { TeamService } = require('../dist/services/team.service.js');
+const { EmailService } = require('../dist/services/email.service.js');
 
 const BASE = process.env.BASE_URL || 'http://localhost:3000';
 const stamp = Date.now();
@@ -56,8 +59,8 @@ async function register(label, email = `team-${label}-${stamp}@example.com`) {
 // Does what clicking the link in the verification email does.
 async function verifyEmail(user) {
   const rawToken = await PasswordResetService.createEmailVerificationToken(user.id, user.email);
-  const r = await call('GET', `/api/auth/verify-email?token=${encodeURIComponent(rawToken)}`);
-  return r.status === 302 && String(r.location).includes('email_verified=true');
+  const r = await call('POST', '/api/auth/verify-email', { body: { token: rawToken } });
+  return r.status === 200 && r.json?.success === true;
 }
 
 async function registerVerified(label, email) {
@@ -264,6 +267,66 @@ try {
   check('a removed person can be invited again', reinvite.status === 201 && reinvite.json?.data?.status === 'INVITED', `${reinvite.status} ${short(reinvite.json)}`);
   r = await call('POST', '/api/team/invitations/accept', { token: admin.token, body: { token: reinvite.inviteToken } });
   check('and rejoins by accepting, with the new role', r.status === 200 && r.json?.data?.role === 'MEMBER', `${r.status} ${short(r.json)}`);
+
+  console.log('\n# Invitation claim races (the final claim re-checks everything)');
+  const claimOf = (invitation, user, token = invitation.inviteToken) =>
+    TeamRepository.claimPendingInvitation(prisma, { membershipId: invitation.membershipId, token, email: user.email, userId: user.id });
+  const statusOf = async (invitation) => (await prisma.membership.findUnique({ where: { id: invitation.membershipId } })).status;
+
+  const lateEmail2 = `claim-expiry-${stamp}@example.com`;
+  const lateInvite = await invite(owner, ownerOrg.id, lateEmail2, 'MEMBER');
+  const lateUser = await registerVerified('claim-expiry', lateEmail2);
+  // The lookup sees a valid invitation, which then expires before the claim happens.
+  await prisma.membership.update({ where: { id: lateInvite.membershipId }, data: { expiresAt: new Date(Date.now() - 1000) } });
+  check('an invitation that expires between lookup and claim is refused', (await claimOf(lateInvite, lateUser)) === false);
+  check('and stays pending, with nobody added', (await statusOf(lateInvite)) === 'INVITED');
+
+  const renewEmail = `claim-renew-${stamp}@example.com`;
+  const firstInvite = await invite(owner, ownerOrg.id, renewEmail, 'MEMBER');
+  const renewUser = await registerVerified('claim-renew', renewEmail);
+  const secondInvite = await invite(owner, ownerOrg.id, renewEmail, 'ADMIN'); // renewed: the first link is now dead
+  check('a claim with the token of a renewed (replaced) invitation is refused', (await claimOf(firstInvite, renewUser, firstInvite.inviteToken)) === false);
+  check('a claim with the wrong email is refused', (await claimOf(secondInvite, bystander)) === false);
+
+  const crowdSize = 10;
+  const results = await Promise.all(Array.from({ length: crowdSize }, () => claimOf(secondInvite, renewUser, secondInvite.inviteToken)));
+  check(`${crowdSize} simultaneous claims of one invitation: exactly one wins`, results.filter(Boolean).length === 1, JSON.stringify(results));
+  check('the winner joined with the role from the renewed invitation', (await prisma.membership.findUnique({ where: { id: secondInvite.membershipId } })).role === 'ADMIN');
+
+  const declineEmail = `claim-decline-${stamp}@example.com`;
+  const declinedInvite = await invite(owner, ownerOrg.id, declineEmail, 'MEMBER');
+  const declineUser = await registerVerified('claim-decline', declineEmail);
+  await call('POST', `/api/team/invitations/${declinedInvite.membershipId}/decline`, { token: declineUser.token });
+  check('a claim on a declined invitation is refused', (await claimOf(declinedInvite, declineUser)) === false);
+
+  console.log('\n# Invitation emails: delivery failure and link scanners');
+  const mailedEmail = `mailed-${stamp}@example.com`;
+  const mailed = await invite(owner, ownerOrg.id, mailedEmail, 'MEMBER');
+  check('the invite response says whether the email went out', mailed.json?.data?.emailDelivered === true, short(mailed.json?.data));
+
+  // Delivery fails (service called in this process with the mail sender stubbed).
+  const realSendEmail = EmailService.sendEmail;
+  EmailService.sendEmail = async () => ({ success: false, error: 'smtp down' });
+  const ownerActor = { userId: owner.id, organizationId: ownerOrg.id, role: 'OWNER' };
+  const failedEmail = `unmailed-${stamp}@example.com`;
+  const unmailed = await TeamService.invite(ownerActor, failedEmail, 'MEMBER');
+  EmailService.sendEmail = realSendEmail;
+  check('a failed email is reported (emailDelivered: false) so the inviter knows to share the link', unmailed.emailDelivered === false && unmailed.membership.status === 'INVITED', short(unmailed.membership));
+  const unmailedToken = tokenFromLink(unmailed.invitationLink);
+  const unmailedUser = await registerVerified('unmailed', failedEmail);
+  r = await call('POST', '/api/team/invitations/accept', { token: unmailedUser.token, body: { token: unmailedToken } });
+  check('the invitation still works with the link that was handed to the inviter', r.status === 200, `${r.status} ${short(r.json)}`);
+
+  // A scanner opening the link in the invitation email: the page only reads, and reading needs a login.
+  const scanEmail = `scan-${stamp}@example.com`;
+  const scanInv = await invite(owner, ownerOrg.id, scanEmail, 'MEMBER');
+  const scanUser = await registerVerified('scanned', scanEmail);
+  r = await call('GET', `/api/team/invitations/lookup?token=${encodeURIComponent(scanInv.inviteToken)}`);
+  check('looking an invitation up without signing in is refused (401)', r.status === 401, `${r.status}`);
+  for (let i = 0; i < 3; i++) await call('GET', `/api/team/invitations/lookup?token=${encodeURIComponent(scanInv.inviteToken)}`, { token: scanUser.token });
+  check('looking the invitation up repeatedly changes nothing', (await statusOf(scanInv)) === 'INVITED');
+  r = await call('POST', '/api/team/invitations/accept', { token: scanUser.token, body: { token: scanInv.inviteToken } });
+  check('and the person can still accept it afterwards', r.status === 200, `${r.status} ${short(r.json)}`);
 } catch (error) {
   console.log(`FAIL  the test run stopped early: ${error.message}`);
   failures += 1;

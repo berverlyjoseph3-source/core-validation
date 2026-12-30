@@ -19,6 +19,9 @@ import {
   Search,
   Sparkles,
   Gift,
+  Users,
+  Briefcase,
+  Target,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/auth.store';
 
@@ -31,6 +34,9 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { name: 'Dashboard', href: '/dashboard', icon: <LayoutDashboard className="h-5 w-5" /> },
+  { name: 'CRM', href: '/crm', icon: <Briefcase className="h-5 w-5" /> },
+  { name: 'Leads', href: '/leads', icon: <Target className="h-5 w-5" /> },
+  { name: 'Team', href: '/team', icon: <Users className="h-5 w-5" /> },
   { name: 'Reports', href: '/dashboards', icon: <Gauge className="h-5 w-5" /> },
   { name: 'AI Agents', href: '/agents', icon: <Bot className="h-5 w-5" /> },
   { name: 'Analytics', href: '/analytics', icon: <BarChart3 className="h-5 w-5" /> },

@@ -208,6 +208,31 @@ export class TeamRepository {
     });
   }
 
+  /**
+   * The step that actually adds someone to the organization. It is one conditional update that
+   * re-checks EVERYTHING at the moment of the claim, not just at lookup time: still pending, the
+   * same one-time token (so a renewed invitation kills the old link), addressed to this email,
+   * and not expired. A request that raced with an expiry, a renewal, a decline or a removal
+   * therefore matches nothing and gets `false`.
+   */
+  static async claimPendingInvitation(
+    db: Prisma.TransactionClient | typeof prisma,
+    claim: { membershipId: string; token: string; email: string; userId: string },
+  ): Promise<boolean> {
+    const now = new Date();
+    const result = await db.membership.updateMany({
+      where: {
+        id: claim.membershipId,
+        status: 'INVITED',
+        inviteTokenHash: hashInvitationToken(claim.token),
+        invitedEmail: claim.email.toLowerCase(),
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      data: { userId: claim.userId, status: 'ACTIVE', joinedAt: now, expiresAt: null, inviteTokenHash: null },
+    });
+    return result.count === 1;
+  }
+
   /** Shows what an invitation link is for, but only to the account it was sent to. */
   static async lookupInvitation(token: string, email: string): Promise<InvitationWithOrganization | null> {
     return TeamRepository.findPendingInvitationByToken(prisma, token, email);
@@ -224,12 +249,13 @@ export class TeamRepository {
         const invitation = await TeamRepository.findPendingInvitationByToken(tx, token, email);
         if (!invitation) throw new NotFoundError('Invitation not found or no longer valid');
 
-        const now = new Date();
-        const claimed = await tx.membership.updateMany({
-          where: { id: invitation.id, status: 'INVITED', inviteTokenHash: hashInvitationToken(token) },
-          data: { userId, status: 'ACTIVE', joinedAt: now, expiresAt: null, inviteTokenHash: null },
+        const claimed = await TeamRepository.claimPendingInvitation(tx, {
+          membershipId: invitation.id,
+          token,
+          email,
+          userId,
         });
-        if (claimed.count !== 1) throw new NotFoundError('Invitation not found or no longer valid');
+        if (!claimed) throw new NotFoundError('Invitation not found or no longer valid');
         return invitation;
       });
     } catch (error) {

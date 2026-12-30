@@ -57,8 +57,18 @@ interface TeamState {
   emailVerificationRequired: boolean;
   isLoading: boolean;
   error: string | null;
+  // Whether the email for the last invitation was sent. When it was not, the inviter must share the link.
+  lastInviteEmailDelivered: boolean | null;
 
+  // Forgets everything: used when a different person signs in.
+  reset: () => void;
   fetchWorkspace: () => Promise<void>;
+  // Reloads the list of workspaces. If the selected one is gone (for example the person was removed
+  // from it), the selection falls back to their own workspace.
+  refreshOrganizations: () => Promise<void>;
+  // The organization other features (CRM, Leads...) act on: loads the user's organizations if
+  // needed and returns the selected one, or null when it cannot be determined.
+  ensureOrganization: () => Promise<string | null>;
   selectOrganization: (organizationId: string) => Promise<void>;
   inviteMember: (email: string, role: 'admin' | 'member') => Promise<string | null>;
   updateRole: (membershipId: string, role: 'admin' | 'member') => Promise<void>;
@@ -69,6 +79,19 @@ interface TeamState {
   declineInvitation: (invitationId: string) => Promise<void>;
   resendVerification: () => Promise<boolean>;
 }
+
+const initialTeamState = {
+  organizations: [] as OrganizationSummary[],
+  currentOrganizationId: null as string | null,
+  organization: null as Organization | null,
+  myRole: null as MembershipRole | null,
+  members: [] as Member[],
+  invitations: [] as Invitation[],
+  emailVerificationRequired: false,
+  isLoading: false,
+  error: null as string | null,
+  lastInviteEmailDelivered: null as boolean | null,
+};
 
 export const useTeamStore = create<TeamState>()(
   devtools(
@@ -85,23 +108,21 @@ export const useTeamStore = create<TeamState>()(
       };
 
       return {
-        organizations: [],
-        currentOrganizationId: null,
-        organization: null,
-        myRole: null,
-        members: [],
-        invitations: [],
-        emailVerificationRequired: false,
-        isLoading: false,
-        error: null,
+        ...initialTeamState,
+
+        reset: () => set({ ...initialTeamState }),
 
         fetchWorkspace: async () => {
           set({ isLoading: true, error: null });
           try {
             await loadOrganizations();
             if (!get().currentOrganizationId) throw new Error('No workspace found');
+            const requestedId = get().currentOrganizationId;
             const res = await apiClient.get<{ organization: any; members: any[]; myRole: string }>(orgPath());
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to load workspace');
+            // The person may have switched workspace (or user) while this was loading: never show
+            // another workspace's members under the one that is selected now.
+            if (get().currentOrganizationId !== requestedId) return;
             set({
               organization: toOrganization(res.data.organization),
               myRole: lower<MembershipRole>(res.data.myRole),
@@ -111,6 +132,27 @@ export const useTeamStore = create<TeamState>()(
           } catch (err) {
             set({ isLoading: false, error: errorMessage(err, 'Failed to load workspace') });
           }
+        },
+
+        refreshOrganizations: async () => {
+          try {
+            await loadOrganizations();
+          } catch (err) {
+            set({ error: errorMessage(err, 'Failed to load workspaces') });
+          }
+        },
+
+        ensureOrganization: async () => {
+          // Only trust a remembered workspace if it is one of the loaded ones: after a different person
+          // signs in, an old id would otherwise point at someone else's workspace.
+          const remembered = get().currentOrganizationId;
+          if (remembered && get().organizations.some((o) => o.id === remembered)) return remembered;
+          try {
+            await loadOrganizations();
+          } catch (err) {
+            set({ error: errorMessage(err, 'Failed to load workspaces') });
+          }
+          return get().currentOrganizationId;
         },
 
         selectOrganization: async (organizationId) => {
@@ -124,9 +166,10 @@ export const useTeamStore = create<TeamState>()(
           try {
             const res = await apiClient.post<any>(orgPath('/invitations'), { email, role: role.toUpperCase() });
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to invite member');
-            const { invitationLink, ...membership } = res.data;
+            const { invitationLink, emailDelivered, ...membership } = res.data;
             set((s) => ({
               error: null,
+              lastInviteEmailDelivered: emailDelivered !== false,
               members: [...s.members.filter((m) => m.id !== membership.id), toMember(membership)],
             }));
             return invitationLink ?? '';

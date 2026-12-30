@@ -18,6 +18,21 @@ export interface EmailVerificationResult {
   error?: string;
 }
 
+export interface VerificationIssueResult {
+  tokenCreated: boolean;
+  delivered: boolean;
+  token?: string;
+  reason?: 'token_creation_failed' | 'delivery_failed';
+}
+
+export type ResendOutcome =
+  | { outcome: 'sent' }
+  | { outcome: 'already_verified' }
+  | { outcome: 'no_account' }
+  | { outcome: 'failed'; reason?: string };
+
+export const GENERIC_RESEND_MESSAGE = 'If your account needs verification, a new link has been sent.';
+
 export class PasswordResetService {
   /**
    * Generate a secure random token
@@ -203,151 +218,201 @@ export class PasswordResetService {
     return crypto.createHash('sha256').update(token).digest('hex');
   }
 
-  static async createEmailVerificationToken(userId: string, email: string): Promise<string | null> {
+  /**
+   * Creates a fresh verification link for an account and emails it.
+   *
+   * The new link starts INACTIVE (already expired) and only becomes valid once the email carrying it
+   * was really sent. Activating it and retiring the older links happens in one transaction under a
+   * lock on the account, so:
+   *  - if sending fails the new link is thrown away and the links the person already received stay valid;
+   *  - a link nobody received is never valid;
+   *  - two requests at the same moment cannot cancel each other out: they take turns, the last one to be
+   *    activated stays valid, and exactly one link is valid at the end.
+   *
+   * The link opens a confirmation page on the website, where the person presses a button. Opening it
+   * changes nothing, so mail scanners that open every link cannot use the token up.
+   */
+  static async issueEmailVerification(userId: string, email: string): Promise<VerificationIssueResult> {
+    const token = this.generateToken();
+    let tokenId: string;
     try {
-      // Invalidate existing tokens
-      await prisma.emailVerificationToken.updateMany({
-        where: {
-          userId,
-          usedAt: null,
-          expiresAt: { gt: new Date() },
-        },
-        data: {
-          expiresAt: new Date(),
-        },
+      // Only a hash is stored, so a copy of the database cannot be used to verify an address.
+      const saved = await prisma.emailVerificationToken.create({
+        data: { userId, email, token: this.hashVerificationToken(token), expiresAt: new Date() }, // inactive until delivered
+        select: { id: true },
       });
-
-      // Create new verification token. Only a hash is stored, so a copy of the
-      // database cannot be used to verify someone else's address.
-      const token = this.generateToken();
-      const expiresAt = addHours(new Date(), 168); // 7 days expiry
-
-      await prisma.emailVerificationToken.create({
-        data: {
-          userId,
-          email,
-          token: this.hashVerificationToken(token),
-          expiresAt,
-        },
-      });
-
-      // Send verification email. The token is already saved, so a mail failure must not
-      // lose it: the user can ask for a new link, and the failure is logged.
-      const verificationLink = `${process.env.APP_URL}/verify-email?token=${token}`;
-      try {
-        await EmailService.sendEmailVerification(email, email.split('@')[0], verificationLink, 7);
-      } catch (mailError) {
-        logger.warn({ error: mailError, userId }, 'Verification email could not be sent');
-      }
-
-      logger.info({ userId, email }, 'Email verification token created');
-
-      return token;
+      tokenId = saved.id;
     } catch (error) {
-      logger.error({ error, userId, email }, 'Failed to create email verification token');
-      return null;
+      logger.error({ error, userId }, 'Failed to create email verification token');
+      return { tokenCreated: false, delivered: false, reason: 'token_creation_failed' };
     }
+
+    const verificationLink = `${process.env.APP_URL}/verify-email?token=${token}`;
+    let delivered = false;
+    try {
+      const sent = await EmailService.sendEmailVerification(email, email.split('@')[0], verificationLink, 7);
+      delivered = sent.success;
+      if (!sent.success) logger.error({ userId, reason: sent.error }, 'Verification email was not delivered');
+    } catch (error) {
+      logger.error({ error, userId }, 'Verification email was not delivered');
+    }
+
+    if (!delivered) {
+      await prisma.emailVerificationToken.deleteMany({ where: { id: tokenId } }).catch((error) => {
+        logger.error({ error, userId }, 'Could not discard an undelivered verification token');
+      });
+      return { tokenCreated: true, delivered: false, token, reason: 'delivery_failed' };
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        // Taking turns per account: whoever gets the lock second sees the first one's activation.
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+        const now = new Date();
+        await tx.emailVerificationToken.updateMany({
+          where: { userId, usedAt: null, expiresAt: { gt: now }, NOT: { id: tokenId } },
+          data: { expiresAt: now },
+        });
+        await tx.emailVerificationToken.update({ where: { id: tokenId }, data: { expiresAt: addHours(now, 168) } }); // 7 days
+      });
+    } catch (error) {
+      // The email is out but its link could not be activated: report it, the person can ask again.
+      logger.error({ error, userId }, 'Could not activate the verification link that was sent');
+      return { tokenCreated: true, delivered: false, reason: 'token_creation_failed' };
+    }
+
+    logger.info({ userId }, 'Email verification link sent');
+    return { tokenCreated: true, delivered: true, token };
+  }
+
+  /**
+   * Convenience wrapper that returns the raw token of a link that was saved AND sent (null otherwise).
+   * Use issueEmailVerification when the reason for a failure matters.
+   */
+  static async createEmailVerificationToken(userId: string, email: string): Promise<string | null> {
+    const issued = await this.issueEmailVerification(userId, email);
+    return issued.tokenCreated && issued.delivered ? issued.token ?? null : null;
   }
 
   /**
    * Verify email using token
    */
-  static async verifyEmail(token: string): Promise<EmailVerificationResult> {
+  static async verifyEmail(token: unknown): Promise<EmailVerificationResult> {
+    // The same answer for every kind of failure, so the response does not reveal which part was wrong.
+    const invalid: EmailVerificationResult = {
+      success: false,
+      error: 'Invalid or expired verification link. Please request a new one.',
+    };
+    if (typeof token !== 'string' || token.length < 20 || token.length > 200) return invalid;
+
     try {
-      // Find valid token
-      const verificationToken = await prisma.emailVerificationToken.findFirst({
-        where: {
-          token: this.hashVerificationToken(token),
-          usedAt: null,
-          expiresAt: { gt: new Date() },
-        },
-        include: {
-          user: true,
-        },
-      });
-
-      // The link proves control of the address it was sent to, so it only counts
-      // while that is still the account's address.
-      if (verificationToken && verificationToken.user.email.toLowerCase() !== verificationToken.email.toLowerCase()) {
-        logger.warn({ userId: verificationToken.userId }, 'Verification token does not match the account email');
-        return { success: false, error: 'Invalid or expired verification link. Please request a new one.' };
+      const record = await prisma.emailVerificationToken.findFirst({ where: { token: this.hashVerificationToken(token) } });
+      if (!record) {
+        logger.warn({ tokenPrefix: token.substring(0, 8) }, 'Unknown email verification token');
+        return invalid;
       }
 
-      if (!verificationToken) {
-        logger.warn({ tokenPrefix: token.substring(0, 8) }, 'Invalid or expired email verification token');
-        return {
-          success: false,
-          error: 'Invalid or expired verification link. Please request a new one.',
-        };
-      }
-
-      // Use the token and verify the user in one transaction. Claiming the token first
-      // (only while unused) means two clicks at the same moment cannot both succeed.
-      const claimed = await prisma.$transaction(async (tx) => {
-        const used = await tx.emailVerificationToken.updateMany({
-          where: { id: verificationToken.id, usedAt: null },
-          data: { usedAt: new Date() },
-        });
-        if (used.count !== 1) return false;
-
-        await tx.user.update({
-          where: { id: verificationToken.userId },
-          data: { isEmailVerified: true, emailVerifiedAt: new Date() },
-        });
-        return true;
-      });
-
+      // Expiry, single use and the account's current address are all checked again inside the claim.
+      const claimed = await this.claimVerificationToken(record.id, record.userId, record.email);
       if (!claimed) {
-        return { success: false, error: 'Invalid or expired verification link. Please request a new one.' };
+        logger.warn({ userId: record.userId }, 'Email verification token was rejected');
+        return invalid;
       }
 
-      logger.info({ userId: verificationToken.userId, email: verificationToken.email }, 'Email verified successfully');
-
-      return {
-        success: true,
-      };
+      logger.info({ userId: record.userId }, 'Email verified successfully');
+      return { success: true };
     } catch (error) {
-      logger.error({ error, tokenPrefix: token.substring(0, 8) }, 'Failed to verify email');
-      return {
-        success: false,
-        error: 'Unable to verify email. Please try again later.',
-      };
+      logger.error({ error }, 'Failed to verify email');
+      return { success: false, error: 'Unable to verify email. Please try again later.' };
     }
   }
 
   /**
-   * Resend email verification
+   * Uses a verification token and marks the account verified, as ONE atomic step.
+   *
+   * Both conditions live inside the transaction, so nothing that changed since the token was
+   * looked up can slip through:
+   *  - the token must still be unused and unexpired (two requests cannot both consume it);
+   *  - the account's address must still be the one the token was issued for.
+   * If either fails, the transaction is rolled back, so a token is never consumed without the
+   * account being verified.
    */
-  static async resendVerification(email: string): Promise<PasswordResetResult> {
+  static async claimVerificationToken(tokenId: string, userId: string, email: string): Promise<boolean> {
+    class ClaimRejected extends Error {}
+    try {
+      await prisma.$transaction(async (tx) => {
+        const now = new Date();
+        const used = await tx.emailVerificationToken.updateMany({
+          where: { id: tokenId, usedAt: null, expiresAt: { gt: now } },
+          data: { usedAt: now },
+        });
+        if (used.count !== 1) throw new ClaimRejected();
+
+        const verified = await tx.user.updateMany({
+          where: { id: userId, email: { equals: email, mode: 'insensitive' } },
+          data: { isEmailVerified: true, emailVerifiedAt: now },
+        });
+        if (verified.count !== 1) throw new ClaimRejected(); // undoes the token claim above
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof ClaimRejected) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Sends a new verification link and says what happened, internally.
+   * Use describeResendOutcome to turn the outcome into what the user is told.
+   */
+  static async resendVerification(email: string): Promise<ResendOutcome> {
     try {
       const user = await UserRepository.findByEmail(email);
-      
-      if (!user) {
-        return {
-          success: true,
-          message: 'If an account exists with that email, a verification link has been sent.',
-        };
+      if (!user) return { outcome: 'no_account' };
+      if (user.isEmailVerified) return { outcome: 'already_verified' };
+
+      const issued = await this.issueEmailVerification(user.id, user.email);
+      if (!issued.tokenCreated || !issued.delivered) {
+        return { outcome: 'failed', reason: issued.reason };
       }
-
-      if (user.isEmailVerified) {
-        return {
-          success: false,
-          error: 'Email is already verified. Please login to your account.',
-        };
-      }
-
-      await this.createEmailVerificationToken(user.id, user.email);
-
-      return {
-        success: true,
-        message: 'A new verification link has been sent to your email address.',
-      };
+      return { outcome: 'sent' };
     } catch (error) {
-      logger.error({ error, email }, 'Failed to resend verification');
-      return {
-        success: false,
-        error: 'Unable to send verification email. Please try again later.',
-      };
+      logger.error({ error }, 'Failed to resend verification');
+      return { outcome: 'failed', reason: 'unexpected_error' };
+    }
+  }
+
+  /**
+   * What the user is told. For someone asking about their OWN signed-in account the answer can be
+   * specific (they already know the account exists). For anything reachable without signing in,
+   * every outcome gets the same answer so nobody can learn whether an address has an account or
+   * whether it is already verified.
+   */
+  static describeResendOutcome(
+    result: ResendOutcome,
+    audience: 'own_account' | 'anonymous',
+  ): { status: number; body: { success: boolean; message?: string; error?: string; code?: string } } {
+    if (audience === 'anonymous') {
+      return { status: 200, body: { success: true, message: GENERIC_RESEND_MESSAGE } };
+    }
+    switch (result.outcome) {
+      case 'sent':
+        return { status: 200, body: { success: true, message: 'A new verification link has been sent to your email address.' } };
+      case 'already_verified':
+        return { status: 200, body: { success: true, message: 'Your email address is already verified.' } };
+      case 'no_account':
+        // A signed-in user whose account no longer exists: treat like an expired session.
+        return { status: 401, body: { success: false, error: 'Unauthorized' } };
+      default:
+        // The failure itself was logged where it happened; the user can simply try again.
+        return {
+          status: 503,
+          body: {
+            success: false,
+            error: 'We could not send the verification email right now. Please try again in a few minutes.',
+            code: 'VERIFICATION_EMAIL_FAILED',
+          },
+        };
     }
   }
 

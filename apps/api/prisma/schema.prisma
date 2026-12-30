@@ -768,6 +768,7 @@ model Announcement {
 model CrmCompany {
   id        String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId    String       @map("user_id") @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
   name      String       @db.VarChar(255)
   domain    String?      @db.VarChar(255)
   industry  String?      @db.VarChar(120)
@@ -777,16 +778,19 @@ model CrmCompany {
   updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamp(6)
 
   user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   contacts CrmContact[]
   deals    CrmDeal[]
 
   @@index([userId])
+  @@index([organizationId])
   @@map("crm_companies")
 }
 
 model CrmContact {
   id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId         String        @map("user_id") @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
   companyId      String?       @map("company_id") @db.Uuid
   name           String        @db.VarChar(255)
   email          String        @db.VarChar(255)
@@ -800,12 +804,14 @@ model CrmContact {
   updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamp(6)
 
   user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   company    CrmCompany?   @relation(fields: [companyId], references: [id], onDelete: SetNull)
   deals      CrmDeal[]
   activities CrmActivity[]
   appointments Appointment[]
 
   @@index([userId])
+  @@index([organizationId])
   @@index([companyId])
   @@index([userId, email])
   @@map("crm_contacts")
@@ -814,6 +820,7 @@ model CrmContact {
 model CrmDeal {
   id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId            String    @map("user_id") @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
   contactId         String    @map("contact_id") @db.Uuid
   companyId         String?   @map("company_id") @db.Uuid
   title             String    @db.VarChar(255)
@@ -827,18 +834,22 @@ model CrmDeal {
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamp(6)
 
   user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   contact CrmContact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
   company CrmCompany? @relation(fields: [companyId], references: [id], onDelete: SetNull)
 
   @@index([userId])
+  @@index([organizationId])
   @@index([contactId])
   @@index([userId, stage])
+  @@index([organizationId, stage])
   @@map("crm_deals")
 }
 
 model CrmActivity {
   id        String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId    String          @map("user_id") @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
   contactId String          @map("contact_id") @db.Uuid
   type      CrmActivityType @default(NOTE)
   content   String          @db.Text
@@ -846,9 +857,11 @@ model CrmActivity {
   createdAt DateTime        @default(now()) @map("created_at") @db.Timestamp(6)
 
   user    User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   contact CrmContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([organizationId])
   @@index([contactId, createdAt(sort: Desc)])
   @@map("crm_activities")
 }
@@ -860,6 +873,7 @@ model CrmActivity {
 model Lead {
   id                    String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId                String     @map("user_id") @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
   name                  String     @db.VarChar(255)
   email                 String     @db.VarChar(255)
   company               String?    @db.VarChar(255)
@@ -874,9 +888,12 @@ model Lead {
   updatedAt             DateTime   @updatedAt @map("updated_at") @db.Timestamp(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([organizationId])
   @@index([userId, status])
+  @@index([organizationId, status])
   @@index([userId, score(sort: Desc)])
   @@map("leads")
 }
@@ -1025,6 +1042,11 @@ model Organization {
 
   owner       User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   memberships Membership[]
+  crmCompanies  CrmCompany[]
+  crmContacts   CrmContact[]
+  crmDeals      CrmDeal[]
+  crmActivities CrmActivity[]
+  leads         Lead[]
 
   @@index([ownerId])
   @@map("organizations")
