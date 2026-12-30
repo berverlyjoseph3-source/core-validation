@@ -11,6 +11,8 @@ const require = createRequire(import.meta.url);
 const { PasswordResetService } = require('../dist/auth/services/password-reset.service.js');
 const { prisma } = require('../dist/db/client.js');
 const { TeamRepository } = require('../dist/db/repositories/team.repository.js');
+const { TeamService } = require('../dist/services/team.service.js');
+const { EmailService } = require('../dist/services/email.service.js');
 
 const BASE = process.env.BASE_URL || 'http://localhost:3000';
 const stamp = Date.now();
@@ -57,8 +59,8 @@ async function register(label, email = `team-${label}-${stamp}@example.com`) {
 // Does what clicking the link in the verification email does.
 async function verifyEmail(user) {
   const rawToken = await PasswordResetService.createEmailVerificationToken(user.id, user.email);
-  const r = await call('GET', `/api/auth/verify-email?token=${encodeURIComponent(rawToken)}`);
-  return r.status === 302 && String(r.location).includes('email_verified=true');
+  const r = await call('POST', '/api/auth/verify-email', { body: { token: rawToken } });
+  return r.status === 200 && r.json?.success === true;
 }
 
 async function registerVerified(label, email) {
@@ -296,6 +298,35 @@ try {
   const declineUser = await registerVerified('claim-decline', declineEmail);
   await call('POST', `/api/team/invitations/${declinedInvite.membershipId}/decline`, { token: declineUser.token });
   check('a claim on a declined invitation is refused', (await claimOf(declinedInvite, declineUser)) === false);
+
+  console.log('\n# Invitation emails: delivery failure and link scanners');
+  const mailedEmail = `mailed-${stamp}@example.com`;
+  const mailed = await invite(owner, ownerOrg.id, mailedEmail, 'MEMBER');
+  check('the invite response says whether the email went out', mailed.json?.data?.emailDelivered === true, short(mailed.json?.data));
+
+  // Delivery fails (service called in this process with the mail sender stubbed).
+  const realSendEmail = EmailService.sendEmail;
+  EmailService.sendEmail = async () => ({ success: false, error: 'smtp down' });
+  const ownerActor = { userId: owner.id, organizationId: ownerOrg.id, role: 'OWNER' };
+  const failedEmail = `unmailed-${stamp}@example.com`;
+  const unmailed = await TeamService.invite(ownerActor, failedEmail, 'MEMBER');
+  EmailService.sendEmail = realSendEmail;
+  check('a failed email is reported (emailDelivered: false) so the inviter knows to share the link', unmailed.emailDelivered === false && unmailed.membership.status === 'INVITED', short(unmailed.membership));
+  const unmailedToken = tokenFromLink(unmailed.invitationLink);
+  const unmailedUser = await registerVerified('unmailed', failedEmail);
+  r = await call('POST', '/api/team/invitations/accept', { token: unmailedUser.token, body: { token: unmailedToken } });
+  check('the invitation still works with the link that was handed to the inviter', r.status === 200, `${r.status} ${short(r.json)}`);
+
+  // A scanner opening the link in the invitation email: the page only reads, and reading needs a login.
+  const scanEmail = `scan-${stamp}@example.com`;
+  const scanInv = await invite(owner, ownerOrg.id, scanEmail, 'MEMBER');
+  const scanUser = await registerVerified('scanned', scanEmail);
+  r = await call('GET', `/api/team/invitations/lookup?token=${encodeURIComponent(scanInv.inviteToken)}`);
+  check('looking an invitation up without signing in is refused (401)', r.status === 401, `${r.status}`);
+  for (let i = 0; i < 3; i++) await call('GET', `/api/team/invitations/lookup?token=${encodeURIComponent(scanInv.inviteToken)}`, { token: scanUser.token });
+  check('looking the invitation up repeatedly changes nothing', (await statusOf(scanInv)) === 'INVITED');
+  r = await call('POST', '/api/team/invitations/accept', { token: scanUser.token, body: { token: scanInv.inviteToken } });
+  check('and the person can still accept it afterwards', r.status === 200, `${r.status} ${short(r.json)}`);
 } catch (error) {
   console.log(`FAIL  the test run stopped early: ${error.message}`);
   failures += 1;

@@ -47,8 +47,8 @@ async function registerVerified(label, email = `crm-${label}-${stamp}@example.co
   const me = await call('GET', '/api/auth/me', { token });
   const user = { label, email, token, id: me.json.data.user.id, name: me.json.data.user.name };
   const raw = await PasswordResetService.createEmailVerificationToken(user.id, user.email);
-  const v = await fetch(`${BASE}/api/auth/verify-email?token=${encodeURIComponent(raw)}`, { redirect: 'manual' });
-  if (v.status !== 302) throw new Error(`could not verify ${label}`);
+  const v = await call('POST', '/api/auth/verify-email', { body: { token: raw } });
+  if (v.status !== 200) throw new Error(`could not verify ${label}`);
   return user;
 }
 
@@ -239,6 +239,24 @@ try {
     lead: await prisma.lead.findUnique({ where: { id: low.id } }),
   };
   check("after all of that Alice's records are exactly as she left them", aliceAfter.contacts?.title === 'CTO' && aliceAfter.deal?.title === 'Annual contract' && aliceAfter.lead?.status === 'CONTACTED', short(aliceAfter));
+
+  console.log('\n# Fields the client must not be able to set');
+  const mine = await call('POST', crm(A, '/contacts'), { token: alice.token, body: { name: 'Mass Assign', email: 'mass@acme.com', organizationId: B, userId: bob.id, id: '11111111-1111-4111-8111-111111111111', avatarColor: 'red', createdAt: '2000-01-01T00:00:00Z' } });
+  check('a contact created with another organization\'s id in the body lands in the organization of the URL', mine.status === 201 && mine.json?.data?.organizationId === A && mine.json?.data?.userId === alice.id && mine.json?.data?.id !== '11111111-1111-4111-8111-111111111111', short(mine.json?.data));
+  r = await call('PATCH', crm(A, `/contacts/${mine.json.data.id}`), { token: alice.token, body: { organizationId: B, userId: bob.id, title: 'Edited' } });
+  const afterPatch = await prisma.crmContact.findUnique({ where: { id: mine.json.data.id } });
+  check('an update cannot move a contact to another organization or change who created it', r.status === 200 && afterPatch.organizationId === A && afterPatch.userId === alice.id && afterPatch.title === 'Edited', short(afterPatch));
+  r = await call('POST', crm(A, '/deals'), { token: alice.token, body: { contactId: mine.json.data.id, title: 'Mass deal', organizationId: B, userId: bob.id } });
+  const massDeal = await prisma.crmDeal.findUnique({ where: { id: r.json?.data?.id ?? '00000000-0000-4000-8000-000000000000' } });
+  check('a deal cannot be placed in another organization through the body', r.status === 201 && massDeal?.organizationId === A && massDeal?.userId === alice.id, `${r.status} ${short(massDeal)}`);
+  r = await call('POST', crm(A, '/companies'), { token: alice.token, body: { name: 'Mass Co', organizationId: B, userId: bob.id } });
+  const massCompany = await prisma.crmCompany.findUnique({ where: { id: r.json?.data?.id ?? '00000000-0000-4000-8000-000000000000' } });
+  check('a company cannot be placed in another organization through the body', r.status === 201 && massCompany?.organizationId === A && massCompany?.userId === alice.id, `${r.status}`);
+  r = await call('POST', leads(A), { token: alice.token, body: { name: 'Mass Lead', email: 'ml@x.co', organizationId: B, userId: bob.id } });
+  const massLead = await prisma.lead.findUnique({ where: { id: r.json?.data?.id ?? '00000000-0000-4000-8000-000000000000' } });
+  check('a lead cannot be placed in another organization through the body', r.status === 201 && massLead?.organizationId === A && massLead?.userId === alice.id, `${r.status}`);
+  r = await call('GET', crm(B, '/overview'), { token: bob.token });
+  check('none of those records appeared in Bob\'s organization', r.json?.data?.contacts?.length === 1 && r.json.data.deals.length === 0 && r.json.data.companies.length === 1, short(r.json?.data?.contacts?.map((c) => c.name)));
 
   console.log('\n# Roles inside one organization');
   r = await call('POST', crm(A, '/contacts'), { token: mia.token, body: { name: 'Made By Mia', email: 'mia-made@acme.com' } });

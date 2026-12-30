@@ -285,18 +285,37 @@ router.post(
 
 /**
  * GET /api/auth/verify-email
- * Verify email with token
+ * Links from emails sent before verification moved to a confirmation page still arrive here. This
+ * only forwards to that page and never verifies: mail scanners open links automatically, and a link
+ * that changes something on a plain GET would be used up before the person ever sees it.
  */
 router.get(
   '/verify-email',
   RateLimitMiddleware.relaxed(),
-  async (req, res) => {
-    const result = await PasswordResetService.verifyEmail(req.query.token);
-    
-    if (result.success) {
-      res.redirect(`${process.env.APP_URL}/login?email_verified=true`);
+  (req, res) => {
+    const token = req.query.token;
+    if (typeof token === 'string' && token.length > 0 && token.length <= 200) {
+      res.redirect(`${process.env.APP_URL}/verify-email?token=${encodeURIComponent(token)}`);
     } else {
       res.redirect(`${process.env.APP_URL}/login?error=email_verification_failed`);
+    }
+  }
+);
+
+/**
+ * POST /api/auth/verify-email
+ * Verify an email address with the token from the emailed link. This is what the confirmation page
+ * calls when the person presses the button.
+ */
+router.post(
+  '/verify-email',
+  RateLimitMiddleware.limiter({ windowMs: 15 * 60 * 1000, maxRequests: 30 }),
+  async (req, res) => {
+    const result = await PasswordResetService.verifyEmail(req.body?.token);
+    if (result.success) {
+      res.json({ success: true, message: 'Your email address is verified.' });
+    } else {
+      res.status(400).json({ success: false, error: result.error });
     }
   }
 );

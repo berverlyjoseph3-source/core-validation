@@ -19,6 +19,7 @@ const InviteModal: React.FC<{ onClose: () => void; canInviteAdmins: boolean }> =
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [emailDelivered, setEmailDelivered] = useState(true);
 
   const handleSubmit = async () => {
     if (!email.trim()) return;
@@ -29,6 +30,7 @@ const InviteModal: React.FC<{ onClose: () => void; canInviteAdmins: boolean }> =
     if (invitationLink === null) {
       setError(useTeamStore.getState().error || 'Could not send the invite. Check the API connection and try again.');
     } else {
+      setEmailDelivered(useTeamStore.getState().lastInviteEmailDelivered !== false);
       setLink(invitationLink);
     }
   };
@@ -57,7 +59,9 @@ const InviteModal: React.FC<{ onClose: () => void; canInviteAdmins: boolean }> =
         {link !== null ? (
           <div className="space-y-3">
             <p className="text-sm text-secondary-300">
-              We emailed {email.trim()} a link to accept. If email is not set up yet, share this link with them directly.
+              {emailDelivered
+                ? `We emailed ${email.trim()} a link to accept. You can also share this link with them directly.`
+                : `We could not send the email to ${email.trim()}. Share this link with them directly instead.`}{' '}
               It works once, and only for an account that has verified that email address.
             </p>
             {link && (

@@ -63,6 +63,8 @@ jobs:
         run: python3 scripts/check-raw-sql.py
       - name: Check the migrated database matches schema.prisma
         run: python3 scripts/check-schema-drift.py
+      - name: Check the CRM migration against legacy data (throwaway database)
+        run: python3 scripts/check-crm-migration.py
       - name: Build and boot the API, then run the smoke tests
         run: |
           npm run build
@@ -102,9 +104,23 @@ jobs:
             VITE_API_URL=http://localhost:3000 VITE_API_CONTRACT=1 npx vitest run "$t"
             (cd ../api && reset_rate_limits)
           done
+
+          echo "--- end-to-end tests in a real browser (the API above is still running)"
+          npx playwright install --with-deps chromium
+          VITE_API_URL=http://localhost:3000 npx vite build
+          E2E_API_URL=http://localhost:3000 npx playwright test
       - name: Show API log when something failed
         if: failure()
         run: cat api.log logs/combined.log 2>/dev/null | tail -80 || true
+      - name: Keep the browser test report when something failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-report
+          path: |
+            apps/frontend/playwright-report
+            apps/frontend/test-results
+          if-no-files-found: ignore
 
   frontend:
     name: Frontend (type check, tests, build)

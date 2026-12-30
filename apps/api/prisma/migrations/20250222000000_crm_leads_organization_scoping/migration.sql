@@ -57,6 +57,52 @@ CREATE INDEX idx_leads_organization_id          ON leads(organization_id);
 CREATE INDEX idx_leads_org_status               ON leads(organization_id, status);
 CREATE INDEX idx_leads_org_score                ON leads(organization_id, score DESC);
 
+-- 2b. Older versions of the application did not check who owned the records they linked together, so
+--     existing rows may point at another user's company or contact. Under organization scoping that
+--     would show one organization's data inside another's, so those links are removed here. Nothing is
+--     lost: every affected row is first copied, in full, to crm_migration_quarantine for review.
+CREATE TABLE crm_migration_quarantine (
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_table   VARCHAR(50) NOT NULL,
+  source_id      UUID NOT NULL,
+  reason         TEXT NOT NULL,
+  row_data       JSONB NOT NULL,
+  quarantined_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- Deals and notes that belong to one organization but hang off another organization's contact.
+-- Their contact is required, so they cannot be kept in place: quarantine, then remove.
+INSERT INTO crm_migration_quarantine (source_table, source_id, reason, row_data)
+SELECT 'crm_deals', d.id, 'deal referenced a contact of another organization (removed)', to_jsonb(d)
+  FROM crm_deals d JOIN crm_contacts c ON c.id = d.contact_id
+ WHERE d.organization_id <> c.organization_id;
+DELETE FROM crm_deals d USING crm_contacts c
+ WHERE c.id = d.contact_id AND d.organization_id <> c.organization_id;
+
+INSERT INTO crm_migration_quarantine (source_table, source_id, reason, row_data)
+SELECT 'crm_activities', a.id, 'note referenced a contact of another organization (removed)', to_jsonb(a)
+  FROM crm_activities a JOIN crm_contacts c ON c.id = a.contact_id
+ WHERE a.organization_id <> c.organization_id;
+DELETE FROM crm_activities a USING crm_contacts c
+ WHERE c.id = a.contact_id AND a.organization_id <> c.organization_id;
+
+-- Company links are optional: record the row as it was, then detach it and keep the record itself.
+INSERT INTO crm_migration_quarantine (source_table, source_id, reason, row_data)
+SELECT 'crm_contacts', c.id, 'contact referenced a company of another organization (company link removed)', to_jsonb(c)
+  FROM crm_contacts c JOIN crm_companies co ON co.id = c.company_id
+ WHERE c.organization_id <> co.organization_id;
+UPDATE crm_contacts c SET company_id = NULL
+  FROM crm_companies co
+ WHERE co.id = c.company_id AND c.organization_id <> co.organization_id;
+
+INSERT INTO crm_migration_quarantine (source_table, source_id, reason, row_data)
+SELECT 'crm_deals', d.id, 'deal referenced a company of another organization (company link removed)', to_jsonb(d)
+  FROM crm_deals d JOIN crm_companies co ON co.id = d.company_id
+ WHERE d.organization_id <> co.organization_id;
+UPDATE crm_deals d SET company_id = NULL
+  FROM crm_companies co
+ WHERE co.id = d.company_id AND d.organization_id <> co.organization_id;
+
 -- 3. Safety net in the database itself: a contact, deal or activity can never point at a
 --    company or contact that belongs to a different organization, whatever the application code does.
 CREATE OR REPLACE FUNCTION crm_enforce_same_organization() RETURNS trigger AS $$

@@ -14,7 +14,6 @@ const { prisma } = require('../dist/db/client.js');
 const BASE = process.env.BASE_URL || 'http://localhost:3000';
 const stamp = Date.now();
 const password = 'Str0ng!Passw0rd';
-const FAILED_REDIRECT = 'error=email_verification_failed';
 let failures = 0;
 let counter = 0;
 
@@ -55,9 +54,12 @@ async function newUser(label) {
   return { email, token, id: me.json.data.user.id };
 }
 
-const click = (rawToken) => call('GET', `/api/auth/verify-email?token=${encodeURIComponent(rawToken)}`);
-const succeeded = (r) => r.status === 302 && r.location.includes('email_verified=true');
-const rejected = (r) => r.status === 302 && r.location.includes(FAILED_REDIRECT);
+// What the person does on the confirmation page: press the button, which POSTs the token.
+const click = (rawToken) => call('POST', '/api/auth/verify-email', { body: { token: rawToken } });
+const succeeded = (r) => r.status === 200 && r.json?.success === true;
+const rejected = (r) => r.status === 400 && r.json?.success === false;
+// What a mail scanner does: open the emailed link with a plain GET, without following the redirect.
+const scan = (rawToken) => call('GET', `/api/auth/verify-email?token=${encodeURIComponent(rawToken)}`);
 const isVerified = async (id) => (await prisma.user.findUnique({ where: { id } })).isEmailVerified;
 const rowFor = (raw) => prisma.emailVerificationToken.findFirst({ where: { token: createHash('sha256').update(raw).digest('hex') } });
 
@@ -74,30 +76,30 @@ try {
   const stored = await rowFor(raw);
   check('only a hash of the token is stored', !!stored && stored.token !== raw && stored.token === createHash('sha256').update(raw).digest('hex'), short(stored?.token));
   let r = await click(raw);
-  check('a valid token verifies the account (redirect to login with email_verified=true)', succeeded(r), `${r.status} ${r.location}`);
+  check('a valid token verifies the account when the confirmation button is pressed', succeeded(r), `${r.status} ${short(r.json)}`);
   check('the account is now verified and the token is marked used', (await isVerified(first.id)) === true && !!(await rowFor(raw)).usedAt);
   r = await click(raw);
   check('the same token cannot be used twice', rejected(r), `${r.status} ${r.location}`);
   check('a rejected reuse leaves the account verified', (await isVerified(first.id)) === true);
 
   console.log('\n# Invalid, expired and mismatched tokens');
-  const invalidLocations = [];
+  const invalidResponses = [];
   r = await click('x'.repeat(64));
-  invalidLocations.push(r.location);
+  invalidResponses.push(short(r.json));
   check('an unknown token is rejected', rejected(r), `${r.status} ${r.location}`);
-  r = await call('GET', '/api/auth/verify-email');
-  invalidLocations.push(r.location);
-  check('a request with no token is rejected without a server error', rejected(r), `${r.status} ${r.location}`);
-  r = await call('GET', '/api/auth/verify-email?token=short');
-  check('a token of the wrong length is rejected', rejected(r), `${r.status} ${r.location}`);
-  r = await call('GET', '/api/auth/verify-email?token=a&token=b');
-  check('a repeated token parameter is rejected without a server error', rejected(r), `${r.status} ${r.location}`);
+  r = await call('POST', '/api/auth/verify-email', { body: {} });
+  invalidResponses.push(short(r.json));
+  check('a request with no token is rejected without a server error', rejected(r), `${r.status} ${short(r.json)}`);
+  r = await call('POST', '/api/auth/verify-email', { body: { token: 'short' } });
+  check('a token of the wrong length is rejected', rejected(r), `${r.status} ${short(r.json)}`);
+  r = await call('POST', '/api/auth/verify-email', { body: { token: ['a', 'b'] } });
+  check('a token sent as a list is rejected without a server error', rejected(r), `${r.status} ${short(r.json)}`);
 
   const expiredUser = await newUser('expired');
   raw = await PasswordResetService.createEmailVerificationToken(expiredUser.id, expiredUser.email);
   await prisma.emailVerificationToken.update({ where: { id: (await rowFor(raw)).id }, data: { expiresAt: new Date(Date.now() - 1000) } });
   r = await click(raw);
-  invalidLocations.push(r.location);
+  invalidResponses.push(short(r.json));
   check('an expired token is rejected', rejected(r), `${r.status} ${r.location}`);
   check('an expired token does not verify the account or get consumed', (await isVerified(expiredUser.id)) === false && !(await rowFor(raw)).usedAt);
 
@@ -105,10 +107,25 @@ try {
   raw = await PasswordResetService.createEmailVerificationToken(movedUser.id, movedUser.email);
   await prisma.user.update({ where: { id: movedUser.id }, data: { email: `moved-${stamp}@example.com` } });
   r = await click(raw);
-  invalidLocations.push(r.location);
+  invalidResponses.push(short(r.json));
   check("a token issued for a different email address than the account's current one is rejected", rejected(r), `${r.status} ${r.location}`);
   check('a mismatched token neither verifies the account nor is consumed (rolled back)', (await isVerified(movedUser.id)) === false && !(await rowFor(raw)).usedAt);
-  check('every kind of failure gets the identical response (no hint which part was wrong)', new Set(invalidLocations).size === 1, short(invalidLocations));
+  check('every kind of failure gets the identical response (no hint which part was wrong)', new Set(invalidResponses).size === 1, short(invalidResponses));
+
+  console.log('\n# Mail scanners open links automatically');
+  const scanned = await newUser('scanned');
+  raw = await PasswordResetService.createEmailVerificationToken(scanned.id, scanned.email);
+  r = await scan(raw);
+  check('opening the emailed link forwards to the website confirmation page, carrying the token', r.status === 302 && r.location.includes('/verify-email?token=') && r.location.includes(encodeURIComponent(raw)), `${r.status} ${r.location}`);
+  for (let i = 0; i < 4; i++) await scan(raw);
+  await fetch(`${BASE}/api/auth/verify-email?token=${encodeURIComponent(raw)}`, { method: 'HEAD', redirect: 'manual' });
+  check('five scans and a HEAD request do not verify the account', (await isVerified(scanned.id)) === false);
+  check('and do not use the token up', !(await rowFor(raw)).usedAt);
+  r = await scan('x'.repeat(64));
+  check('a scan of an unknown token never reveals that it is unknown (same forward)', r.status === 302 && r.location.includes('/verify-email?token='), `${r.status} ${r.location}`);
+  r = await call('GET', '/api/auth/verify-email');
+  check('a link without a token goes to the login page with an error flag', r.status === 302 && r.location.includes('error=email_verification_failed'), `${r.status} ${r.location}`);
+  check('the person can still confirm after all the scans', succeeded(await click(raw)) && (await isVerified(scanned.id)) === true);
 
   console.log('\n# Races: the claim re-checks everything inside its transaction');
   const raceUser = await newUser('race-expiry');
@@ -180,6 +197,43 @@ try {
   const validAfterRetry = await prisma.emailVerificationToken.count({ where: { userId: retry.id, usedAt: null, expiresAt: { gt: new Date() } } });
   check('and leaves exactly one valid link (the ones from failed attempts are replaced)', validAfterRetry === 1, `${validAfterRetry}`);
   check('the link from before the outage was replaced', rejected(await click(original)));
+
+  const keepsOld = await newUser('keeps-old');
+  const alreadyDelivered = await PasswordResetService.createEmailVerificationToken(keepsOld.id, keepsOld.email);
+  EmailService.sendEmail = async () => ({ success: false, error: 'smtp down' });
+  outcome = await PasswordResetService.resendVerification(keepsOld.email);
+  EmailService.sendEmail = real.sendEmail;
+  check('a resend whose email fails reports the failure', outcome.outcome === 'failed', short(outcome));
+  const stillValid = await prisma.emailVerificationToken.count({ where: { userId: keepsOld.id, usedAt: null, expiresAt: { gt: new Date() } } });
+  check('the failed attempt leaves no valid link behind that nobody received', stillValid === 1, `${stillValid} valid links`);
+  check('and the link the person already received still works', succeeded(await click(alreadyDelivered)), 'the delivered link was killed by a failed resend');
+
+  const twice = await newUser('twice');
+  const firstLink = await PasswordResetService.createEmailVerificationToken(twice.id, twice.email);
+  const [one, two] = await Promise.all([PasswordResetService.issueEmailVerification(twice.id, twice.email), PasswordResetService.issueEmailVerification(twice.id, twice.email)]);
+  check('two resends at the same moment both succeed', one.delivered && two.delivered, short([one.reason, two.reason]));
+  const validNow = await prisma.emailVerificationToken.findMany({ where: { userId: twice.id, usedAt: null, expiresAt: { gt: new Date() } } });
+  check('exactly one link is valid afterwards (they cannot cancel each other out, or both stay valid)', validNow.length === 1, `${validNow.length} valid links`);
+  const survivors = [one.token, two.token].filter((t) => validNow.some((v) => v.token === createHash('sha256').update(t).digest('hex')));
+  check('and it is one of the two just sent, not the original', survivors.length === 1 && rejected(await click(firstLink)), `${survivors.length}`);
+  check('the surviving link verifies the account', succeeded(await click(survivors[0])), 'the surviving link did not work');
+
+  const inactive = await newUser('inactive');
+  const sendPromise = (async () => {
+    // While an email is still being sent, its link must not work yet.
+    const real2 = EmailService.sendEmail;
+    let tokenWhileSending = null;
+    EmailService.sendEmail = async (opts) => {
+      tokenWhileSending = new URL(opts.data.verificationLink).searchParams.get('token');
+      const during = await click(tokenWhileSending);
+      EmailService.sendEmail = real2;
+      return { success: true, _during: during };
+    };
+    await PasswordResetService.issueEmailVerification(inactive.id, inactive.email);
+    return tokenWhileSending;
+  })();
+  const duringToken = await sendPromise;
+  check('a link does not work until the email carrying it has been sent', duringToken !== null && (await isVerified(inactive.id)) === false, short(duringToken));
 
   const atomic = await newUser('atomic');
   const keep = await PasswordResetService.createEmailVerificationToken(atomic.id, atomic.email);

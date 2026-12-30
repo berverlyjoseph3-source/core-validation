@@ -57,7 +57,7 @@ export class TeamService {
     actor: OrganizationActor,
     email: string,
     role: MembershipRole,
-  ): Promise<{ membership: PublicMembership; invitationLink: string }> {
+  ): Promise<{ membership: PublicMembership; invitationLink: string; emailDelivered: boolean }> {
     if (!canInvite(actor.role, role)) {
       throw new ForbiddenError(
         actor.role === 'MEMBER'
@@ -70,24 +70,27 @@ export class TeamService {
     // The link carries the one-time token. It is emailed to the invitee, and returned to the
     // inviter too so it can be shared by hand when no mail server is configured.
     const invitationLink = `${process.env.APP_URL || ''}/invitations/accept?token=${encodeURIComponent(token)}`;
+    let emailDelivered = false;
     try {
       const [organization, inviter] = await Promise.all([
         TeamRepository.getOrganization(actor.organizationId),
         UserRepository.findById(actor.userId),
       ]);
-      await EmailService.sendTeamInvitation(
+      const sent = await EmailService.sendTeamInvitation(
         email,
         inviter?.name || inviter?.email || 'A teammate',
         organization?.name || 'a workspace',
         role,
         invitationLink,
       );
+      emailDelivered = sent.success;
+      if (!sent.success) logger.warn({ organizationId: actor.organizationId, reason: sent.error }, 'Invitation email was not delivered');
     } catch (error) {
       // The invitation exists either way; do not fail the request because the email did not go out.
       logger.warn({ error, organizationId: actor.organizationId }, 'Invitation email could not be sent');
     }
 
-    return { membership: toPublic(membership), invitationLink };
+    return { membership: toPublic(membership), invitationLink, emailDelivered };
   }
 
   static async updateRole(actor: OrganizationActor, membershipId: string, role: MembershipRole): Promise<PublicMembership> {

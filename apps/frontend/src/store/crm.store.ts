@@ -90,6 +90,8 @@ interface CrmState {
   // The organization the data above belongs to, so switching workspaces never shows stale data.
   loadedOrganizationId: string | null;
 
+  // Forgets everything: used when a different person signs in.
+  reset: () => void;
   fetchAll: () => Promise<void>;
   setSearchQuery: (query: string) => void;
   setStatusFilter: (status: ContactStatus | undefined) => void;
@@ -110,36 +112,56 @@ interface CrmState {
   getActivitiesForContact: (contactId: string) => Activity[];
 }
 
+const initialCrmState = {
+  companies: [] as Company[],
+  contacts: [] as Contact[],
+  deals: [] as Deal[],
+  activities: [] as Activity[],
+  filters: { searchQuery: '' } as CrmFilters,
+  selectedContactId: null as string | null,
+  isLoading: false,
+  error: null as string | null,
+  loadedOrganizationId: null as string | null,
+};
+
 export const useCrmStore = create<CrmState>()(
   devtools(
     (set, get) => {
-      // Every request goes to the CRM of the organization currently selected in the Team store.
-      const crmPath = async (rest = ''): Promise<string> => {
-        const organizationId = await useTeamStore.getState().ensureOrganization();
-        if (!organizationId) throw new Error('No workspace is available');
-        return `/api/organizations/${organizationId}/crm${rest}`;
+      // The workspace is resolved ONCE per action and used for both the URL and the "is it still the
+      // selected one?" check, so a switch in the middle can never send a request to the wrong place.
+      const scope = async () => {
+        const id = await useTeamStore.getState().ensureOrganization();
+        if (!id) throw new Error('No workspace is available');
+        return { id, path: (rest = '') => `/api/organizations/${id}/crm${rest}` };
       };
 
+      // Answers that arrive after the person switched workspace (or user) belong to somewhere else and
+      // are dropped instead of being shown under the workspace that is selected now.
+      let latestFetch = 0;
+      let recovering = false;
+      const isCurrent = (organizationId: string | null) => useTeamStore.getState().currentOrganizationId === organizationId;
+
       return {
-        companies: [],
-        contacts: [],
-        deals: [],
-        activities: [],
-        filters: { searchQuery: '' },
-        selectedContactId: null,
-        isLoading: false,
-        error: null,
-        loadedOrganizationId: null,
+        ...initialCrmState,
+
+        reset: () => {
+          latestFetch += 1; // anything still in flight is now stale
+          set({ ...initialCrmState });
+        },
 
         fetchAll: async () => {
+          const myFetch = ++latestFetch;
+          let requestedOrganizationId: string | null = null; // the workspace THIS request used
           set({ isLoading: true, error: null });
           try {
-            const organizationId = await useTeamStore.getState().ensureOrganization();
+            const { id: organizationId, path } = await scope();
+            requestedOrganizationId = organizationId;
             if (organizationId !== get().loadedOrganizationId) {
               set({ companies: [], contacts: [], deals: [], activities: [], selectedContactId: null });
             }
-            const res = await apiClient.get<{ contacts: any[]; deals: any[]; companies: any[] }>(await crmPath('/overview'));
+            const res = await apiClient.get<{ contacts: any[]; deals: any[]; companies: any[] }>(path('/overview'));
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to load CRM data');
+            if (myFetch !== latestFetch || !isCurrent(organizationId)) return;
             set({
               companies: res.data.companies.map(toCompany),
               contacts: res.data.contacts.map(toContact),
@@ -148,6 +170,24 @@ export const useCrmStore = create<CrmState>()(
               isLoading: false,
             });
           } catch (err) {
+            if (myFetch !== latestFetch) return;
+            // 404 means the selected workspace is gone or the person was removed from it. Reload their
+            // workspaces (the selection falls back to their own) and load again, once.
+            if ((err as { status?: number })?.status === 404 && requestedOrganizationId && !recovering) {
+              recovering = true;
+              try {
+                await useTeamStore.getState().refreshOrganizations();
+                // Compare with the workspace THIS request used, not with a value read just now: another
+                // page may already have switched the selection while we were waiting.
+                if (useTeamStore.getState().currentOrganizationId !== requestedOrganizationId) {
+                  recovering = false;
+                  await get().fetchAll();
+                  return;
+                }
+              } finally {
+                recovering = false;
+              }
+            }
             set({ isLoading: false, error: errorMessage(err, 'Failed to load CRM data') });
           }
         },
@@ -162,8 +202,10 @@ export const useCrmStore = create<CrmState>()(
         // A contact's timeline is only fetched when it is opened.
         loadActivities: async (contactId) => {
           try {
-            const res = await apiClient.get<{ activities: any[] }>(await crmPath(`/contacts/${contactId}`));
+            const { id: organizationId, path } = await scope();
+            const res = await apiClient.get<{ activities: any[] }>(path(`/contacts/${contactId}`));
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to load the contact');
+            if (!isCurrent(organizationId)) return;
             set((s) => ({
               error: null,
               activities: [...s.activities.filter((a) => a.contactId !== contactId), ...res.data!.activities.map(toActivity)],
@@ -175,6 +217,7 @@ export const useCrmStore = create<CrmState>()(
 
         addContact: async (contact) => {
           try {
+            const { id: organizationId, path } = await scope();
             let companyId: string | undefined;
             const wanted = contact.companyName?.trim();
             if (wanted) {
@@ -182,14 +225,14 @@ export const useCrmStore = create<CrmState>()(
               if (existing) {
                 companyId = existing.id;
               } else {
-                const created = await apiClient.post<any>(await crmPath('/companies'), { name: wanted });
+                const created = await apiClient.post<any>(path('/companies'), { name: wanted });
                 if (!created.success || !created.data) throw new Error(created.error || 'Failed to create the company');
                 const company = toCompany(created.data);
-                set((s) => ({ companies: [company, ...s.companies] }));
+                if (isCurrent(organizationId)) set((s) => ({ companies: [company, ...s.companies] }));
                 companyId = company.id;
               }
             }
-            const res = await apiClient.post<any>(await crmPath('/contacts'), {
+            const res = await apiClient.post<any>(path('/contacts'), {
               name: contact.name,
               email: contact.email,
               phone: contact.phone || undefined,
@@ -200,7 +243,7 @@ export const useCrmStore = create<CrmState>()(
             });
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to add the contact');
             const created = toContact(res.data);
-            set((s) => ({ error: null, contacts: [created, ...s.contacts] }));
+            if (isCurrent(organizationId)) set((s) => ({ error: null, contacts: [created, ...s.contacts] }));
             return created;
           } catch (err) {
             set({ error: errorMessage(err, 'Failed to add the contact') });
@@ -214,10 +257,11 @@ export const useCrmStore = create<CrmState>()(
             if (patch.status) body.status = patch.status.toUpperCase();
             delete body.avatarColor;
             delete body.lastActivityAt;
-            const res = await apiClient.patch<any>(await crmPath(`/contacts/${id}`), body);
+            const { id: organizationId, path } = await scope();
+            const res = await apiClient.patch<any>(path(`/contacts/${id}`), body);
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to update the contact');
             const updated = toContact(res.data);
-            set((s) => ({ error: null, contacts: s.contacts.map((c) => (c.id === id ? updated : c)) }));
+            if (isCurrent(organizationId)) set((s) => ({ error: null, contacts: s.contacts.map((c) => (c.id === id ? updated : c)) }));
           } catch (err) {
             set({ error: errorMessage(err, 'Failed to update the contact') });
           }
@@ -225,7 +269,9 @@ export const useCrmStore = create<CrmState>()(
 
         deleteContact: async (id) => {
           try {
-            await apiClient.delete(await crmPath(`/contacts/${id}`));
+            const { id: organizationId, path } = await scope();
+            await apiClient.delete(path(`/contacts/${id}`));
+            if (!isCurrent(organizationId)) return;
             set((s) => ({
               error: null,
               contacts: s.contacts.filter((c) => c.id !== id),
@@ -240,14 +286,15 @@ export const useCrmStore = create<CrmState>()(
 
         addDeal: async (deal) => {
           try {
-            const res = await apiClient.post<any>(await crmPath('/deals'), {
+            const { id: organizationId, path } = await scope();
+            const res = await apiClient.post<any>(path('/deals'), {
               title: deal.title,
               contactId: deal.contactId,
               valueCents: deal.valueCents,
             });
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to add the deal');
             const created = toDeal(res.data);
-            set((s) => ({ error: null, deals: [created, ...s.deals] }));
+            if (isCurrent(organizationId)) set((s) => ({ error: null, deals: [created, ...s.deals] }));
             return created;
           } catch (err) {
             set({ error: errorMessage(err, 'Failed to add the deal') });
@@ -258,9 +305,11 @@ export const useCrmStore = create<CrmState>()(
         // The deal only moves on screen once the server has accepted the move.
         moveDeal: async (dealId, stage) => {
           try {
-            const res = await apiClient.patch<any>(await crmPath(`/deals/${dealId}/stage`), { stage: stage.toUpperCase() });
+            const { id: organizationId, path } = await scope();
+            const res = await apiClient.patch<any>(path(`/deals/${dealId}/stage`), { stage: stage.toUpperCase() });
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to move the deal');
             const moved = toDeal(res.data);
+            if (!isCurrent(organizationId)) return;
             set((s) => ({ error: null, deals: s.deals.map((d) => (d.id === dealId ? moved : d)) }));
             // The server records the stage change on the contact's timeline; refresh it if it is open.
             if (get().activities.some((a) => a.contactId === moved.contactId)) await get().loadActivities(moved.contactId);
@@ -273,9 +322,11 @@ export const useCrmStore = create<CrmState>()(
 
         addActivity: async (contactId, content) => {
           try {
-            const res = await apiClient.post<any>(await crmPath(`/contacts/${contactId}/activities`), { content });
+            const { id: organizationId, path } = await scope();
+            const res = await apiClient.post<any>(path(`/contacts/${contactId}/activities`), { content });
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to add the note');
             const activity = toActivity(res.data);
+            if (!isCurrent(organizationId)) return;
             set((s) => ({
               error: null,
               activities: [activity, ...s.activities],

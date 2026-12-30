@@ -221,41 +221,64 @@ export class PasswordResetService {
   /**
    * Creates a fresh verification link for an account and emails it.
    *
-   * Replacing the old links and saving the new one is a single transaction, so a failure can never
-   * leave the account with no valid link. The result says what actually happened, so callers do
-   * not report success when nothing was sent.
+   * The new link starts INACTIVE (already expired) and only becomes valid once the email carrying it
+   * was really sent. Activating it and retiring the older links happens in one transaction under a
+   * lock on the account, so:
+   *  - if sending fails the new link is thrown away and the links the person already received stay valid;
+   *  - a link nobody received is never valid;
+   *  - two requests at the same moment cannot cancel each other out: they take turns, the last one to be
+   *    activated stays valid, and exactly one link is valid at the end.
+   *
+   * The link opens a confirmation page on the website, where the person presses a button. Opening it
+   * changes nothing, so mail scanners that open every link cannot use the token up.
    */
   static async issueEmailVerification(userId: string, email: string): Promise<VerificationIssueResult> {
     const token = this.generateToken();
+    let tokenId: string;
     try {
-      const now = new Date();
-      await prisma.$transaction(async (tx) => {
-        await tx.emailVerificationToken.updateMany({
-          where: { userId, usedAt: null, expiresAt: { gt: now } },
-          data: { expiresAt: now },
-        });
-        // Only a hash is stored, so a copy of the database cannot be used to verify an address.
-        await tx.emailVerificationToken.create({
-          data: { userId, email, token: this.hashVerificationToken(token), expiresAt: addHours(now, 168) }, // 7 days
-        });
+      // Only a hash is stored, so a copy of the database cannot be used to verify an address.
+      const saved = await prisma.emailVerificationToken.create({
+        data: { userId, email, token: this.hashVerificationToken(token), expiresAt: new Date() }, // inactive until delivered
+        select: { id: true },
       });
+      tokenId = saved.id;
     } catch (error) {
       logger.error({ error, userId }, 'Failed to create email verification token');
       return { tokenCreated: false, delivered: false, reason: 'token_creation_failed' };
     }
 
-    // The link points at the API, which verifies and then redirects to the login page.
-    const apiBase = process.env.API_URL || `http://localhost:${process.env.PORT || 3000}`;
-    const verificationLink = `${apiBase}/api/auth/verify-email?token=${token}`;
+    const verificationLink = `${process.env.APP_URL}/verify-email?token=${token}`;
+    let delivered = false;
     try {
       const sent = await EmailService.sendEmailVerification(email, email.split('@')[0], verificationLink, 7);
-      if (!sent.success) {
-        logger.error({ userId, reason: sent.error }, 'Verification email was not delivered');
-        return { tokenCreated: true, delivered: false, token, reason: 'delivery_failed' };
-      }
+      delivered = sent.success;
+      if (!sent.success) logger.error({ userId, reason: sent.error }, 'Verification email was not delivered');
     } catch (error) {
       logger.error({ error, userId }, 'Verification email was not delivered');
+    }
+
+    if (!delivered) {
+      await prisma.emailVerificationToken.deleteMany({ where: { id: tokenId } }).catch((error) => {
+        logger.error({ error, userId }, 'Could not discard an undelivered verification token');
+      });
       return { tokenCreated: true, delivered: false, token, reason: 'delivery_failed' };
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        // Taking turns per account: whoever gets the lock second sees the first one's activation.
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+        const now = new Date();
+        await tx.emailVerificationToken.updateMany({
+          where: { userId, usedAt: null, expiresAt: { gt: now }, NOT: { id: tokenId } },
+          data: { expiresAt: now },
+        });
+        await tx.emailVerificationToken.update({ where: { id: tokenId }, data: { expiresAt: addHours(now, 168) } }); // 7 days
+      });
+    } catch (error) {
+      // The email is out but its link could not be activated: report it, the person can ask again.
+      logger.error({ error, userId }, 'Could not activate the verification link that was sent');
+      return { tokenCreated: true, delivered: false, reason: 'token_creation_failed' };
     }
 
     logger.info({ userId }, 'Email verification link sent');
@@ -263,12 +286,12 @@ export class PasswordResetService {
   }
 
   /**
-   * Convenience wrapper that returns the raw token (null if it could not be saved).
-   * The email may still have failed to send: use issueEmailVerification when that matters.
+   * Convenience wrapper that returns the raw token of a link that was saved AND sent (null otherwise).
+   * Use issueEmailVerification when the reason for a failure matters.
    */
   static async createEmailVerificationToken(userId: string, email: string): Promise<string | null> {
     const issued = await this.issueEmailVerification(userId, email);
-    return issued.tokenCreated ? issued.token ?? null : null;
+    return issued.tokenCreated && issued.delivered ? issued.token ?? null : null;
   }
 
   /**

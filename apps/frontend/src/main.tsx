@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import './store/session-reset';
 import './index.css';
 
 // Beverly Technologies platform defaults to the dark theme unless the

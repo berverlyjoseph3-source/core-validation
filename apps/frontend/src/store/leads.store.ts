@@ -46,6 +46,8 @@ interface LeadsState {
   error: string | null;
   loadedOrganizationId: string | null;
 
+  // Forgets everything: used when a different person signs in.
+  reset: () => void;
   fetchAll: () => Promise<void>;
   setSearchQuery: (q: string) => void;
   setStatusFilter: (s: LeadStatus | undefined) => void;
@@ -64,35 +66,73 @@ interface LeadsState {
   convertToContact: (id: string) => Promise<boolean>;
 }
 
+const initialLeadsState = {
+  leads: [] as Lead[],
+  filters: { searchQuery: '' } as LeadFilters,
+  sortKey: 'score' as LeadSortKey,
+  sortDir: 'desc' as 'asc' | 'desc',
+  selectedIds: [] as string[],
+  isLoading: false,
+  error: null as string | null,
+  loadedOrganizationId: null as string | null,
+};
+
 export const useLeadsStore = create<LeadsState>()(
   devtools(
     (set, get) => {
-      // Every request goes to the leads of the organization currently selected in the Team store.
-      const leadsPath = async (rest = ''): Promise<string> => {
-        const organizationId = await useTeamStore.getState().ensureOrganization();
-        if (!organizationId) throw new Error('No workspace is available');
-        return `/api/organizations/${organizationId}/leads${rest}`;
+      // The workspace is resolved ONCE per action and used for both the URL and the "is it still the
+      // selected one?" check, so a switch in the middle can never send a request to the wrong place.
+      const scope = async () => {
+        const id = await useTeamStore.getState().ensureOrganization();
+        if (!id) throw new Error('No workspace is available');
+        return { id, path: (rest = '') => `/api/organizations/${id}/leads${rest}` };
       };
 
+      // Answers that arrive after the person switched workspace (or user) belong somewhere else and
+      // are dropped instead of being shown under the workspace that is selected now.
+      let latestFetch = 0;
+      let recovering = false;
+      const isCurrent = (organizationId: string | null) => useTeamStore.getState().currentOrganizationId === organizationId;
+
       return {
-        leads: [],
-        filters: { searchQuery: '' },
-        sortKey: 'score',
-        sortDir: 'desc',
-        selectedIds: [],
-        isLoading: false,
-        error: null,
-        loadedOrganizationId: null,
+        ...initialLeadsState,
+
+        reset: () => {
+          latestFetch += 1; // anything still in flight is now stale
+          set({ ...initialLeadsState });
+        },
 
         fetchAll: async () => {
+          const myFetch = ++latestFetch;
+          let requestedOrganizationId: string | null = null; // the workspace THIS request used
           set({ isLoading: true, error: null });
           try {
-            const organizationId = await useTeamStore.getState().ensureOrganization();
+            const { id: organizationId, path } = await scope();
+            requestedOrganizationId = organizationId;
             if (organizationId !== get().loadedOrganizationId) set({ leads: [], selectedIds: [] });
-            const res = await apiClient.get<any[]>(await leadsPath());
+            const res = await apiClient.get<any[]>(path());
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to load leads');
+            if (myFetch !== latestFetch || !isCurrent(organizationId)) return;
             set({ leads: res.data.map(toLead), loadedOrganizationId: organizationId, isLoading: false, selectedIds: [] });
           } catch (err) {
+            if (myFetch !== latestFetch) return;
+            // 404 means the selected workspace is gone or the person was removed from it. Reload their
+            // workspaces (the selection falls back to their own) and load again, once.
+            if ((err as { status?: number })?.status === 404 && requestedOrganizationId && !recovering) {
+              recovering = true;
+              try {
+                await useTeamStore.getState().refreshOrganizations();
+                // Compare with the workspace THIS request used, not with a value read just now: another
+                // page may already have switched the selection while we were waiting.
+                if (useTeamStore.getState().currentOrganizationId !== requestedOrganizationId) {
+                  recovering = false;
+                  await get().fetchAll();
+                  return;
+                }
+              } finally {
+                recovering = false;
+              }
+            }
             set({ isLoading: false, error: errorMessage(err, 'Failed to load leads') });
           }
         },
@@ -110,7 +150,8 @@ export const useLeadsStore = create<LeadsState>()(
 
         addLead: async (lead) => {
           try {
-            const res = await apiClient.post<any>(await leadsPath(), {
+            const { id: organizationId, path } = await scope();
+            const res = await apiClient.post<any>(path(), {
               name: lead.name,
               email: lead.email,
               company: lead.company || undefined,
@@ -119,7 +160,7 @@ export const useLeadsStore = create<LeadsState>()(
             });
             if (!res.success || !res.data) throw new Error(res.error || 'Failed to add the lead');
             const created = toLead(res.data);
-            set((s) => ({ error: null, leads: [created, ...s.leads] }));
+            if (isCurrent(organizationId)) set((s) => ({ error: null, leads: [created, ...s.leads] }));
             return created;
           } catch (err) {
             set({ error: errorMessage(err, 'Failed to add the lead') });
@@ -133,7 +174,9 @@ export const useLeadsStore = create<LeadsState>()(
           const ids = get().selectedIds;
           if (ids.length === 0) return;
           try {
-            await apiClient.patch(await leadsPath('/bulk/status'), { ids, status: status.toUpperCase() });
+            const { id: organizationId, path } = await scope();
+            await apiClient.patch(path('/bulk/status'), { ids, status: status.toUpperCase() });
+            if (!isCurrent(organizationId)) return;
             await get().fetchAll();
           } catch (err) {
             set({ error: errorMessage(err, 'Failed to update the leads') });
@@ -144,7 +187,9 @@ export const useLeadsStore = create<LeadsState>()(
           const ids = get().selectedIds;
           if (ids.length === 0) return;
           try {
-            await apiClient.post(await leadsPath('/bulk/delete'), { ids });
+            const { id: organizationId, path } = await scope();
+            await apiClient.post(path('/bulk/delete'), { ids });
+            if (!isCurrent(organizationId)) return;
             await get().fetchAll();
           } catch (err) {
             set({ error: errorMessage(err, 'Failed to delete the leads') });
@@ -153,7 +198,9 @@ export const useLeadsStore = create<LeadsState>()(
 
         deleteLead: async (id) => {
           try {
-            await apiClient.delete(await leadsPath(`/${id}`));
+            const { id: organizationId, path } = await scope();
+            await apiClient.delete(path(`/${id}`));
+            if (!isCurrent(organizationId)) return;
             set((s) => ({ error: null, leads: s.leads.filter((l) => l.id !== id), selectedIds: s.selectedIds.filter((x) => x !== id) }));
           } catch (err) {
             set({ error: errorMessage(err, 'Failed to delete the lead') });
@@ -162,8 +209,10 @@ export const useLeadsStore = create<LeadsState>()(
 
         convertToContact: async (id) => {
           try {
-            const res = await apiClient.post<any>(await leadsPath(`/${id}/convert`), {});
+            const { id: organizationId, path } = await scope();
+            const res = await apiClient.post<any>(path(`/${id}/convert`), {});
             if (!res.success) throw new Error(res.error || 'Failed to convert the lead');
+            if (!isCurrent(organizationId)) return true; // converted on the server, but not shown here
             set((s) => ({ error: null, leads: s.leads.map((l) => (l.id === id ? { ...l, status: 'converted' as LeadStatus } : l)) }));
             return true;
           } catch (err) {

@@ -57,7 +57,7 @@ export class TeamController {
     try {
       const { email, role } = InviteMemberSchema.parse(req.body);
       const invited = await TeamService.invite(actorOf(req), email, role);
-      res.status(201).json({ success: true, data: { ...invited.membership, invitationLink: invited.invitationLink } });
+      res.status(201).json({ success: true, data: { ...invited.membership, invitationLink: invited.invitationLink, emailDelivered: invited.emailDelivered } });
     } catch (error) {
       handleError(res, error, 'Failed to invite member');
     }
