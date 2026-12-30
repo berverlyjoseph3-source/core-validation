@@ -51,6 +51,8 @@ jobs:
       - run: npm install
       - name: Generate Prisma client
         run: npx prisma generate
+      - name: Audit production dependencies (fails on high or critical)
+        run: npm audit --omit=dev --omit=optional --omit=peer --audit-level=high
       - name: Type check
         run: npx tsc --noEmit
       - name: Apply database migrations
@@ -110,6 +112,8 @@ jobs:
         with:
           node-version: 20
       - run: npm install
+      - name: Audit production dependencies (fails on high or critical)
+        run: npm audit --omit=dev --audit-level=high
       - name: Type check
         run: npx tsc --noEmit
       - name: Tests

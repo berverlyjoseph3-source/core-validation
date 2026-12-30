@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from './store/auth.store';
 import { PageLoader } from './components/common/PageLoader';
 import { ProtectedRoute, PublicRoute } from './components/common/ProtectedRoute';
+import { Layout } from './components/common/Layout';
 
 // Pages are loaded on demand so the first screen stays small.
 const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
@@ -14,6 +15,7 @@ const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPassword'));
 const OAuthCallbackPage = lazy(() => import('./pages/auth/OAuthCallback'));
 const AccountPage = lazy(() => import('./pages/account/Account'));
 const TeamPage = lazy(() => import('./pages/team/Team'));
+const AcceptInvitationPage = lazy(() => import('./pages/team/AcceptInvitation'));
 
 // Core shell. Each recovered feature adds its own routes here.
 export const App: React.FC = () => {
@@ -41,7 +43,8 @@ export const App: React.FC = () => {
           <Route path="/auth/callback" element={<OAuthCallbackPage />} />
 
           <Route path="/dashboard" element={<ProtectedRoute><AccountPage /></ProtectedRoute>} />
-          <Route path="/team" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
+          <Route path="/team" element={<ProtectedRoute><Layout><TeamPage /></Layout></ProtectedRoute>} />
+          <Route path="/invitations/accept" element={<ProtectedRoute><AcceptInvitationPage /></ProtectedRoute>} />
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

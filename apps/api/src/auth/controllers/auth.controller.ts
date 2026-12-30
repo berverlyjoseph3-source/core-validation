@@ -29,7 +29,7 @@ export class AuthController {
         res.status(400).json({
           success: false,
           error: 'Validation failed',
-          details: validation.error.errors,
+          details: validation.error.issues,
         });
         return;
       }
@@ -70,7 +70,7 @@ export class AuthController {
         res.status(400).json({
           success: false,
           error: 'Validation failed',
-          details: validation.error.errors,
+          details: validation.error.issues,
         });
         return;
       }
@@ -594,7 +594,7 @@ export class AuthController {
         res.status(400).json({
           success: false,
           error: 'Validation failed',
-          details: validation.error.errors,
+          details: validation.error.issues,
         });
         return;
       }
@@ -687,7 +687,7 @@ export class AuthController {
         res.status(400).json({
           success: false,
           error: 'Validation failed',
-          details: validation.error.errors,
+          details: validation.error.issues,
         });
         return;
       }
@@ -717,7 +717,7 @@ export class AuthController {
         res.status(400).json({
           success: false,
           error: 'Validation failed',
-          details: validation.error.errors,
+          details: validation.error.issues,
         });
         return;
       }
@@ -747,7 +747,7 @@ export class AuthController {
         res.status(400).json({
           success: false,
           error: 'Validation failed',
-          details: validation.error.errors,
+          details: validation.error.issues,
         });
         return;
       }

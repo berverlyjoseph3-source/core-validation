@@ -1,6 +1,15 @@
-import { Organization, Membership, MembershipRole } from '@prisma/client';
+import { Prisma, Membership, MembershipRole, Organization } from '@prisma/client';
+import { createHash, randomBytes } from 'crypto';
 import { prisma } from '../client';
 import { logger } from '../../utils/logger';
+import { ConflictError, NotFoundError } from '../../services/team.errors';
+
+const INVITATION_LIFETIME_DAYS = 7;
+const MAX_CREATE_ATTEMPTS = 5;
+
+export function hashInvitationToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 function slugify(name: string): string {
   return (
@@ -11,11 +20,17 @@ function slugify(name: string): string {
   );
 }
 
+function isUniqueViolation(error: unknown, field?: string): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return false;
+  if (!field) return true;
+  const target = (error.meta as { target?: unknown } | undefined)?.target;
+  return String(Array.isArray(target) ? target.join(',') : target ?? '').includes(field);
+}
+
 // Rules like "cannot remove the owner" are expected outcomes, not faults:
 // log them as warnings and keep `error` for things that are actually broken.
 function logFailure(error: unknown, meta: Record<string, unknown>, message: string): void {
-  const expected =
-    error instanceof Error && (error.message.startsWith('Cannot') || error.message === 'Membership not found');
+  const expected = error instanceof ConflictError || error instanceof NotFoundError;
   if (expected) {
     logger.warn({ reason: (error as Error).message, ...meta }, message);
   } else {
@@ -23,55 +38,79 @@ function logFailure(error: unknown, meta: Record<string, unknown>, message: stri
   }
 }
 
+export type MemberWithUser = Membership & { user: { id: string; email: string; name: string | null } | null };
+export type InvitationWithOrganization = Membership & { organization: { id: string; name: string } };
+
 export class TeamRepository {
   /**
-   * Every user has exactly one organization they own today (no
-   * multi-organization switching UI yet — that is a natural extension of
-   * this model, not a redesign of it). Created lazily on first access
-   * rather than at signup, so this doesn't touch the registration flow.
+   * Every user has exactly one personal workspace, created the first time it is needed.
+   *
+   * Two requests can arrive at the same moment for a brand-new user. Checking first and
+   * creating afterwards would let both succeed, so the database decides instead: the
+   * unique `personal_owner_id` column rejects the second insert, and that request then
+   * simply reads the workspace the first one created.
    */
-  static async getOrCreateOwnOrganization(userId: string): Promise<Organization> {
+  static async getOrCreatePersonalOrganization(userId: string): Promise<Organization> {
     try {
-      const existing = await prisma.organization.findFirst({ where: { ownerId: userId } });
-      if (existing) return existing;
-
       const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true } });
-      if (!user) throw new Error('User not found');
+      if (!user) throw new NotFoundError('User not found');
       const userName = user.name || user.email.split('@')[0];
-
       const baseSlug = slugify(userName);
-      let slug = baseSlug;
-      let suffix = 1;
-      // Guarantee slug uniqueness without a retry-on-conflict loop against the DB constraint.
-      while (await prisma.organization.findUnique({ where: { slug } })) {
-        slug = `${baseSlug}-${++suffix}`;
-      }
 
-      return await prisma.$transaction(async (tx) => {
-        const org = await tx.organization.create({
-          data: { name: `${userName}'s Workspace`, slug, ownerId: userId },
-        });
-        await tx.membership.create({
-          data: {
-            organizationId: org.id,
-            userId,
-            role: 'OWNER',
-            status: 'ACTIVE',
-            joinedAt: new Date(),
-          },
-        });
-        return org;
-      });
+      for (let attempt = 0; attempt < MAX_CREATE_ATTEMPTS; attempt++) {
+        const existing = await prisma.organization.findUnique({ where: { personalOwnerId: userId } });
+        if (existing) return existing;
+
+        // The first try uses the plain name; later tries (after a slug clash) add a random suffix.
+        const slug = attempt === 0 ? baseSlug : `${baseSlug}-${randomBytes(3).toString('hex')}`;
+
+        try {
+          return await prisma.$transaction(async (tx) => {
+            const org = await tx.organization.create({
+              data: { name: `${userName}'s Workspace`, slug, ownerId: userId, personalOwnerId: userId },
+            });
+            await tx.membership.create({
+              data: { organizationId: org.id, userId, role: 'OWNER', status: 'ACTIVE', joinedAt: new Date() },
+            });
+            return org;
+          });
+        } catch (error) {
+          // Lost the race for this user's workspace, or the slug is taken: go round again.
+          if (isUniqueViolation(error, 'personal_owner_id') || isUniqueViolation(error, 'slug') || isUniqueViolation(error)) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw new Error('Could not create the personal workspace');
     } catch (error) {
       logFailure(error, { userId }, 'Failed to get or create organization');
       throw error;
     }
   }
 
-  static async listMembers(organizationId: string): Promise<(Membership & { user: { id: string; email: string; name: string | null } | null })[]> {
+  /** Organizations the user is an active member of, with their role in each. */
+  static async listOrganizationsForUser(userId: string) {
+    return prisma.membership.findMany({
+      where: { userId, status: 'ACTIVE' },
+      include: { organization: true },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  static async findActiveMembership(organizationId: string, userId: string): Promise<Membership | null> {
+    return prisma.membership.findFirst({ where: { organizationId, userId, status: 'ACTIVE' } });
+  }
+
+  static async getOrganization(organizationId: string): Promise<Organization | null> {
+    return prisma.organization.findUnique({ where: { id: organizationId } });
+  }
+
+  /** Active members, plus pending invitations when `includePending` is set. */
+  static async listMembers(organizationId: string, includePending: boolean): Promise<MemberWithUser[]> {
     try {
       return await prisma.membership.findMany({
-        where: { organizationId, status: { not: 'REMOVED' } },
+        where: { organizationId, status: includePending ? { in: ['ACTIVE', 'INVITED'] } : 'ACTIVE' },
         include: { user: { select: { id: true, email: true, name: true } } },
         orderBy: { createdAt: 'asc' },
       });
@@ -81,81 +120,152 @@ export class TeamRepository {
     }
   }
 
-  static async findMembership(organizationId: string, userId: string): Promise<Membership | null> {
+  /**
+   * Creates or renews an invitation. The invitee is NOT added to the organization: they must
+   * accept it while signed in to an account whose verified email matches. That is what stops
+   * a stranger who registers with someone else's address from gaining access.
+   */
+  static async createInvitation(
+    organizationId: string,
+    invitedBy: string,
+    email: string,
+    role: MembershipRole,
+  ): Promise<{ membership: Membership; token: string }> {
+    const invitedEmail = email.toLowerCase();
     try {
-      return await prisma.membership.findFirst({ where: { organizationId, userId, status: 'ACTIVE' } });
-    } catch (error) {
-      logFailure(error, { organizationId, userId }, 'Failed to find membership');
-      throw error;
-    }
-  }
-
-  static async invite(organizationId: string, email: string, role: MembershipRole): Promise<Membership> {
-    try {
-      const existingUser = await prisma.user.findUnique({ where: { email } });
-
-      // The owner (or anyone already in the workspace) must not get a second membership row,
-      // because two rows with different roles would make their effective role unpredictable.
+      const existingUser = await prisma.user.findFirst({ where: { email: { equals: invitedEmail, mode: 'insensitive' } } });
       if (existingUser) {
         const alreadyMember = await prisma.membership.findFirst({
           where: { organizationId, userId: existingUser.id, status: 'ACTIVE' },
         });
-        if (alreadyMember) throw new Error('Cannot invite: this person is already a member of the workspace');
+        if (alreadyMember) throw new ConflictError('Cannot invite: this person is already a member of the workspace');
       }
 
-      const status = existingUser ? 'ACTIVE' : 'INVITED';
-      const joinedAt = existingUser ? new Date() : null;
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + INVITATION_LIFETIME_DAYS * 24 * 60 * 60 * 1000);
+      // A fresh one-time token each time: renewing an invitation invalidates the previous link.
+      const token = randomBytes(32).toString('base64url');
+      const renewed = {
+        role,
+        status: 'INVITED' as const,
+        userId: null,
+        joinedAt: null,
+        invitedBy,
+        invitedAt: now,
+        expiresAt,
+        inviteTokenHash: hashInvitationToken(token),
+      };
 
-      // Re-inviting a removed member must bring them back, not only change their role.
-      return await prisma.membership.upsert({
-        where: { organizationId_invitedEmail: { organizationId, invitedEmail: email } },
-        create: { organizationId, invitedEmail: email, userId: existingUser?.id, role, status, joinedAt },
-        update: { role, status, userId: existingUser?.id ?? null, joinedAt },
-      });
+      // Two identical invitations can race; the unique (organization, email) key makes the loser
+      // fail, and on the second pass the row exists so it becomes a plain update.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const membership = await prisma.membership.upsert({
+            where: { organizationId_invitedEmail: { organizationId, invitedEmail } },
+            create: { organizationId, invitedEmail, ...renewed },
+            update: renewed,
+          });
+          return { membership, token };
+        } catch (error) {
+          if (attempt === 0 && isUniqueViolation(error)) continue;
+          throw error;
+        }
+      }
+      throw new Error('Could not create the invitation');
     } catch (error) {
-      logFailure(error, { organizationId, email }, 'Failed to invite member');
+      logFailure(error, { organizationId, email: invitedEmail }, 'Failed to invite member');
       throw error;
     }
+  }
+
+  /** Pending, unexpired invitations addressed to this email. */
+  static async listInvitationsForEmail(email: string): Promise<InvitationWithOrganization[]> {
+    return prisma.membership.findMany({
+      where: {
+        invitedEmail: email.toLowerCase(),
+        status: 'INVITED',
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      include: { organization: { select: { id: true, name: true } } },
+      orderBy: { invitedAt: 'desc' },
+    });
+  }
+
+  /** The pending invitation that this one-time token belongs to, if it is addressed to this email. */
+  private static async findPendingInvitationByToken(
+    db: Prisma.TransactionClient | typeof prisma,
+    token: string,
+    email: string,
+  ): Promise<InvitationWithOrganization | null> {
+    return db.membership.findFirst({
+      where: {
+        inviteTokenHash: hashInvitationToken(token),
+        invitedEmail: email.toLowerCase(),
+        status: 'INVITED',
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      include: { organization: { select: { id: true, name: true } } },
+    });
+  }
+
+  /** Shows what an invitation link is for, but only to the account it was sent to. */
+  static async lookupInvitation(token: string, email: string): Promise<InvitationWithOrganization | null> {
+    return TeamRepository.findPendingInvitationByToken(prisma, token, email);
   }
 
   /**
-   * Called when someone registers: turns invitations that were sent to their email
-   * before they had an account into active memberships.
+   * Accepting needs ALL of: the one-time token from the email, a signed-in account whose verified
+   * email is the invited address, and an invitation that is still pending and unexpired. The claim
+   * is a single conditional update, so the same link cannot be used twice or by two people.
    */
-  static async acceptPendingInvitations(userId: string, email: string): Promise<number> {
+  static async acceptInvitation(token: string, userId: string, email: string): Promise<InvitationWithOrganization> {
     try {
-      const result = await prisma.membership.updateMany({
-        where: { invitedEmail: email.toLowerCase(), userId: null, status: 'INVITED' },
-        data: { userId, status: 'ACTIVE', joinedAt: new Date() },
+      return await prisma.$transaction(async (tx) => {
+        const invitation = await TeamRepository.findPendingInvitationByToken(tx, token, email);
+        if (!invitation) throw new NotFoundError('Invitation not found or no longer valid');
+
+        const now = new Date();
+        const claimed = await tx.membership.updateMany({
+          where: { id: invitation.id, status: 'INVITED', inviteTokenHash: hashInvitationToken(token) },
+          data: { userId, status: 'ACTIVE', joinedAt: now, expiresAt: null, inviteTokenHash: null },
+        });
+        if (claimed.count !== 1) throw new NotFoundError('Invitation not found or no longer valid');
+        return invitation;
       });
-      return result.count;
     } catch (error) {
-      logFailure(error, { userId }, 'Failed to accept pending invitations');
+      if (isUniqueViolation(error)) {
+        const conflict = new ConflictError('Cannot accept: you already have a membership in this workspace');
+        logFailure(conflict, { userId }, 'Failed to accept invitation');
+        throw conflict;
+      }
+      logFailure(error, { userId }, 'Failed to accept invitation');
       throw error;
     }
   }
 
-  static async updateRole(organizationId: string, membershipId: string, role: MembershipRole): Promise<Membership> {
-    try {
-      const membership = await prisma.membership.findFirst({ where: { id: membershipId, organizationId } });
-      if (!membership) throw new Error('Membership not found');
-      if (membership.role === 'OWNER') throw new Error("Cannot change the organization owner's role");
-      return await prisma.membership.update({ where: { id: membershipId }, data: { role } });
-    } catch (error) {
-      logFailure(error, { organizationId, membershipId, role }, 'Failed to update member role');
-      throw error;
+  static async declineInvitation(membershipId: string, email: string): Promise<void> {
+    const declined = await prisma.membership.updateMany({
+      where: { id: membershipId, status: 'INVITED', invitedEmail: email.toLowerCase() },
+      data: { status: 'DECLINED', inviteTokenHash: null },
+    });
+    if (declined.count !== 1) {
+      const notFound = new NotFoundError('Invitation not found or no longer valid');
+      logFailure(notFound, { membershipId }, 'Failed to decline invitation');
+      throw notFound;
     }
   }
 
-  static async remove(organizationId: string, membershipId: string): Promise<void> {
-    try {
-      const membership = await prisma.membership.findFirst({ where: { id: membershipId, organizationId } });
-      if (!membership) throw new Error('Membership not found');
-      if (membership.role === 'OWNER') throw new Error('Cannot remove the organization owner');
-      await prisma.membership.update({ where: { id: membershipId }, data: { status: 'REMOVED' } });
-    } catch (error) {
-      logFailure(error, { organizationId, membershipId }, 'Failed to remove member');
-      throw error;
-    }
+  /** Looks a membership up inside one organization, so ids from other organizations never match. */
+  static async findMembershipInOrganization(organizationId: string, membershipId: string): Promise<Membership | null> {
+    return prisma.membership.findFirst({ where: { id: membershipId, organizationId } });
+  }
+
+  static async updateRole(membershipId: string, role: MembershipRole): Promise<Membership> {
+    return prisma.membership.update({ where: { id: membershipId }, data: { role } });
+  }
+
+  /** Removes an active member or revokes a pending invitation. */
+  static async remove(membershipId: string): Promise<void> {
+    await prisma.membership.update({ where: { id: membershipId }, data: { status: 'REMOVED', inviteTokenHash: null } });
   }
 }

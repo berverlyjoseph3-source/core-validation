@@ -5,7 +5,7 @@ import { randomBytes, createHash } from 'crypto';
 import { authConfig } from '../../config/auth.config';
 import { prisma } from '../../db/client';
 import { UserRepository } from '../../db/repositories/user.repository';
-import { TeamRepository } from '../../db/repositories/team.repository';
+import { PasswordResetService } from './password-reset.service';
 import { logger } from '../../utils/logger';
 import type { JwtPayload, AuthResponse, SessionInfo } from '../dto/auth.dto';
 import type { RegisterDto, LoginDto } from '../dto/auth.dto';
@@ -614,12 +614,13 @@ export class AuthService {
         apiKeyPrefix,
       });
 
-      // If a workspace owner invited this email before the account existed, join them now.
+      // Ask the new user to confirm their address. Anything that depends on owning the
+      // address (for example accepting a team invitation) waits for that confirmation.
       // A failure here must not block registration.
       try {
-        await TeamRepository.acceptPendingInvitations(user.id, user.email);
+        await PasswordResetService.createEmailVerificationToken(user.id, user.email);
       } catch (error) {
-        logger.warn({ error, userId: user.id }, 'Could not accept pending team invitations');
+        logger.warn({ error, userId: user.id }, 'Could not start email verification');
       }
 
       // Generate tokens with rotation support

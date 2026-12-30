@@ -496,7 +496,7 @@ export class EnvironmentValidator {
       const parsed = EnvironmentSchema.safeParse(process.env);
 
       if (!parsed.success) {
-        for (const error of parsed.error.errors) {
+        for (const error of parsed.error.issues) {
           const path = error.path.join('.');
           result.errors.push({
             path,
@@ -517,7 +517,7 @@ export class EnvironmentValidator {
       if (environment === 'production') {
         const prodResult = ProductionRequirements.safeParse(process.env);
         if (!prodResult.success) {
-          for (const error of prodResult.error.errors) {
+          for (const error of prodResult.error.issues) {
             result.errors.push({
               path: error.path.join('.'),
               message: error.message,
@@ -529,7 +529,7 @@ export class EnvironmentValidator {
       } else if (environment === 'staging') {
         const stagingResult = StagingRequirements.safeParse(process.env);
         if (!stagingResult.success) {
-          for (const error of stagingResult.error.errors) {
+          for (const error of stagingResult.error.issues) {
             result.errors.push({
               path: error.path.join('.'),
               message: error.message,

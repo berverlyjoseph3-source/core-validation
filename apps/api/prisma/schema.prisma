@@ -229,6 +229,7 @@ enum MembershipStatus {
   INVITED
   ACTIVE
   REMOVED
+  DECLINED
 }
 
 // ============================================
@@ -1016,6 +1017,9 @@ model Organization {
   name      String   @db.VarChar(255)
   slug      String   @unique @db.VarChar(255)
   ownerId   String   @map("owner_id") @db.Uuid
+  // Set to the owner's id for their personal workspace, NULL otherwise. Being unique, it
+  // guarantees a user cannot end up with two personal workspaces, even under concurrent requests.
+  personalOwnerId String?  @unique @map("personal_owner_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
 
@@ -1035,6 +1039,10 @@ model Membership {
   status         MembershipStatus @default(INVITED)
   invitedAt      DateTime         @default(now()) @map("invited_at") @db.Timestamp(6)
   joinedAt       DateTime?        @map("joined_at") @db.Timestamp(6)
+  invitedBy      String?          @map("invited_by") @db.Uuid
+  // SHA-256 of the one-time token emailed to the invitee; cleared once the invitation is used.
+  inviteTokenHash String?         @map("invite_token_hash") @db.VarChar(64)
+  expiresAt      DateTime?        @map("expires_at") @db.Timestamp(6)
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamp(6)
 
@@ -1044,6 +1052,7 @@ model Membership {
   @@index([organizationId])
   @@index([userId])
   @@unique([organizationId, invitedEmail])
+  @@unique([organizationId, userId])
   @@map("memberships")
 }
 
