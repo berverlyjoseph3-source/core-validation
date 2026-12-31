@@ -40,6 +40,14 @@ jobs:
       JWT_SECRET: ci-only-secret-ci-only-secret-ci-only-1234
       JWT_REFRESH_SECRET: ci-only-refresh-ci-only-refresh-ci-only-1234
       ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      # Test-only values: payments go to a stand-in server started by billing-smoke.mjs.
+      FLUTTERWAVE_SECRET_KEY: ci-flw-secret
+      FLUTTERWAVE_WEBHOOK_HASH: ci-webhook-hash
+      FLUTTERWAVE_API_URL: http://localhost:4010/flw
+      STRIPE_SECRET_KEY: ci-stripe-secret
+      STRIPE_WEBHOOK_SECRET: ci-stripe-hook
+      STRIPE_API_URL: http://localhost:4010/stripe
+      BILLING_UGX_PER_USD: 3700
     defaults:
       run:
         working-directory: apps/api
@@ -102,6 +110,7 @@ jobs:
           run_smoke crm-smoke.mjs
           run_smoke messages-smoke.mjs
           run_smoke appointments-smoke.mjs
+          run_smoke billing-smoke.mjs
 
           echo "--- frontend code against the live API"
           cd ../frontend
