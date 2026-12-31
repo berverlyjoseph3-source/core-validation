@@ -26,6 +26,8 @@ const AccountPage: React.FC = () => {
         <Link to="/crm" className="text-primary-600 hover:underline">CRM</Link>
         <Link to="/leads" className="text-primary-600 hover:underline">Leads</Link>
         <Link to="/messages" className="text-primary-600 hover:underline">Messages</Link>
+        <Link to="/appointments" className="text-primary-600 hover:underline">Appointments</Link>
+        <Link to="/billing" className="text-primary-600 hover:underline">Billing</Link>
       </p>
       <button
         type="button"

@@ -948,6 +948,7 @@ model ConversationMessage {
 model Appointment {
   id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId       String            @map("user_id") @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
   contactId    String?           @map("contact_id") @db.Uuid
   title        String            @db.VarChar(255)
   description  String?           @db.Text
@@ -962,7 +963,9 @@ model Appointment {
 
   user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   contact CrmContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
+  @@index([organizationId, startTime])
   @@index([userId])
   @@index([userId, startTime])
   @@map("appointments")
@@ -1054,6 +1057,9 @@ model Organization {
   leads         Lead[]
 
   conversations Conversation[]
+  appointments Appointment[]
+  billingPayments BillingPayment[]
+  subscription OrganizationSubscription?
 
   @@index([ownerId])
 
@@ -1144,4 +1150,39 @@ model Document {
   @@index([userId])
   @@index([userId, folder])
   @@map("documents")
+}
+
+model BillingPayment {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId        String    @map("organization_id") @db.Uuid
+  createdBy             String    @map("created_by") @db.Uuid
+  provider              String    @db.VarChar(20)
+  reference             String    @unique @db.VarChar(64)
+  providerCheckoutId    String?   @map("provider_checkout_id") @db.VarChar(255)
+  providerTransactionId String?   @map("provider_transaction_id") @db.VarChar(255)
+  plan                  String    @db.VarChar(20)
+  billingInterval       String    @map("billing_interval") @db.VarChar(10)
+  amount                Int
+  currency              String    @db.VarChar(3)
+  status                String    @default("PENDING") @db.VarChar(10)
+  paidAt                DateTime? @map("paid_at") @db.Timestamp(6)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerTransactionId])
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("billing_payments")
+}
+
+model OrganizationSubscription {
+  organizationId  String   @id @map("organization_id") @db.Uuid
+  plan            String   @db.VarChar(20)
+  billingInterval String   @map("billing_interval") @db.VarChar(10)
+  periodEnd       DateTime @map("period_end") @db.Timestamp(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("organization_subscriptions")
 }
