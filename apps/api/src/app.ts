@@ -10,6 +10,7 @@ import teamRoutes from './routes/team.routes';
 import crmRoutes from './routes/crm.routes';
 import leadsRoutes from './routes/leads.routes';
 import messagesRoutes from './routes/messages.routes';
+import appointmentsRoutes from './routes/appointments.routes';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { requireOrganizationRole } from './middleware/organization-context.middleware';
 
@@ -38,6 +39,7 @@ export function createApp() {
   app.use('/api/organizations/:orgId/crm', ...asMember, crmRoutes);
   app.use('/api/organizations/:orgId/leads', ...asMember, leadsRoutes);
   app.use('/api/organizations/:orgId/messages', ...asMember, messagesRoutes);
+  app.use('/api/organizations/:orgId/appointments', ...asMember, appointmentsRoutes);
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ success: false, error: 'Not found', code: 'NOT_FOUND' });

@@ -142,7 +142,7 @@ export async function addLeadInBrowser(page: Page, name: string, email: string) 
 
 // Opens a section by clicking its link, without reloading the page: the side navigation on the pages
 // that have it, or the account page's own links right after signing in.
-export async function goTo(page: Page, name: 'CRM' | 'Leads' | 'Messages' | 'Team') {
+export async function goTo(page: Page, name: 'CRM' | 'Leads' | 'Messages' | 'Appointments' | 'Team') {
   const sideLink = page.getByRole('link', { name, exact: true });
   const accountPageLink = name === 'Team' ? page.getByRole('link', { name: 'Manage your team' }) : sideLink;
   await sideLink.or(accountPageLink).first().click();

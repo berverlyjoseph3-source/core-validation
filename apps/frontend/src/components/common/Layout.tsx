@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import {
   Menu,
   MessageSquare,
+  CalendarDays,
   X,
   LayoutDashboard,
   Gauge,
@@ -38,6 +39,7 @@ const navItems: NavItem[] = [
   { name: 'CRM', href: '/crm', icon: <Briefcase className="h-5 w-5" /> },
   { name: 'Leads', href: '/leads', icon: <Target className="h-5 w-5" /> },
   { name: 'Messages', href: '/messages', icon: <MessageSquare className="h-5 w-5" /> },
+  { name: 'Appointments', href: '/appointments', icon: <CalendarDays className="h-5 w-5" /> },
   { name: 'Team', href: '/team', icon: <Users className="h-5 w-5" /> },
   { name: 'Reports', href: '/dashboards', icon: <Gauge className="h-5 w-5" /> },
   { name: 'AI Agents', href: '/agents', icon: <Bot className="h-5 w-5" /> },

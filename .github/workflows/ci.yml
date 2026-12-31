@@ -67,6 +67,8 @@ jobs:
         run: python3 scripts/check-crm-migration.py
       - name: Check the Messages migration against legacy data (throwaway database)
         run: python3 scripts/check-messages-migration.py
+      - name: Check the Appointments migration against legacy data (throwaway database)
+        run: python3 scripts/check-appointments-migration.py
       - name: Build and boot the API, then run the smoke tests
         run: |
           npm run build
@@ -99,6 +101,7 @@ jobs:
           run_smoke verification-smoke.mjs
           run_smoke crm-smoke.mjs
           run_smoke messages-smoke.mjs
+          run_smoke appointments-smoke.mjs
 
           echo "--- frontend code against the live API"
           cd ../frontend
