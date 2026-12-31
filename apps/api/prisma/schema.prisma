@@ -948,6 +948,7 @@ model ConversationMessage {
 model Appointment {
   id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId       String            @map("user_id") @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
   contactId    String?           @map("contact_id") @db.Uuid
   title        String            @db.VarChar(255)
   description  String?           @db.Text
@@ -962,7 +963,9 @@ model Appointment {
 
   user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   contact CrmContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
+  @@index([organizationId, startTime])
   @@index([userId])
   @@index([userId, startTime])
   @@map("appointments")
@@ -1054,6 +1057,7 @@ model Organization {
   leads         Lead[]
 
   conversations Conversation[]
+  appointments Appointment[]
 
   @@index([ownerId])
 
