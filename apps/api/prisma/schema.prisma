@@ -905,6 +905,7 @@ model Lead {
 model Conversation {
   id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId         String         @map("user_id") @db.Uuid
+  organizationId String         @map("organization_id") @db.Uuid
   contactName    String         @map("contact_name") @db.VarChar(255)
   contactEmail   String?        @map("contact_email") @db.VarChar(255)
   channel        MessageChannel @default(EMAIL)
@@ -915,22 +916,26 @@ model Conversation {
 
   user     User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages ConversationMessage[]
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([userId, lastMessageAt(sort: Desc)])
+  @@unique([id, organizationId])
+  @@index([organizationId, lastMessageAt(sort: Desc)])
   @@map("conversations")
 }
 
 model ConversationMessage {
   id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId         String        @map("user_id") @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
   conversationId String        @map("conversation_id") @db.Uuid
   sender         MessageSender @default(CONTACT)
   content        String        @db.Text
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   @@index([conversationId, createdAt])
   @@map("conversation_messages")
@@ -1048,7 +1053,10 @@ model Organization {
   crmActivities CrmActivity[]
   leads         Lead[]
 
+  conversations Conversation[]
+
   @@index([ownerId])
+
   @@map("organizations")
 }
 
