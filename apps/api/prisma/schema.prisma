@@ -254,6 +254,7 @@ model User {
   emailVerifiedAt      DateTime? @map("email_verified_at") @db.Timestamp(6)
   role                 UserRole  @default(USER)
   lastLoginAt          DateTime? @map("last_login_at") @db.Timestamp(6)
+  sessionsValidAfter   DateTime? @map("sessions_valid_after") @db.Timestamp(6)
   metadata             Json?     @map("metadata")
   createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamp(6)
@@ -1180,9 +1181,20 @@ model OrganizationSubscription {
   plan            String   @db.VarChar(20)
   billingInterval String   @map("billing_interval") @db.VarChar(10)
   periodEnd       DateTime @map("period_end") @db.Timestamp(6)
+  dailyValue      Float    @map("daily_value")
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(6)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@map("organization_subscriptions")
+}
+
+/// Filled by a database trigger when a payment row is deleted.
+model BillingPaymentArchive {
+  id             String   @id @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  record         Json
+  archivedAt     DateTime @default(now()) @map("archived_at") @db.Timestamp(6)
+
+  @@map("billing_payment_archive")
 }

@@ -6,6 +6,7 @@ import { securityHeaders, corsConfig, requestId } from './middleware/security-he
 import { errorHandler } from './middleware/error-handler';
 import healthRoutes from './routes/health.routes';
 import authRoutes from './routes/auth.routes';
+import accountRoutes from './routes/account.routes';
 import teamRoutes from './routes/team.routes';
 import crmRoutes from './routes/crm.routes';
 import leadsRoutes from './routes/leads.routes';
@@ -35,6 +36,7 @@ export function createApp() {
   app.use('/health', healthRoutes);
   app.use('/api/auth', authRoutes);
   app.use('/api/team', teamRoutes);
+  app.use('/api/user', accountRoutes);
 
   // Organization-owned data: every request is checked against the caller's membership in :orgId.
   const asMember = [JwtAuthGuard.protect, requireOrganizationRole('MEMBER')];

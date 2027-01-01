@@ -38,23 +38,29 @@ export interface Term {
   plan: PlanId;
   interval: Interval;
   periodEnd: Date;
+  dailyValue: number; // what one remaining day is worth, in US cents
 }
 
 /**
- * The subscription after a confirmed payment. No paid time is ever lost:
- * the same plan is extended from where it ends, and on a change of plan the unused
- * value of the old one is turned into extra days of the new one.
+ * The subscription after a confirmed payment. No paid time or value is ever lost: the same plan
+ * is extended from where it ends; on a change of plan the unused value of the old one becomes
+ * extra days of the new one.
  */
 export function nextTerm(current: Term | null, plan: PlanId, interval: Interval, now: Date): Term {
   const months = interval === 'MONTH' ? 1 : 12;
+  const price = PLANS[plan][interval];
   const active = current && current.periodEnd > now ? current : null;
-  if (active && active.plan === plan) return { plan, interval, periodEnd: addMonths(active.periodEnd, months) };
+  const unusedDays = active ? (active.periodEnd.getTime() - now.getTime()) / DAY : 0;
+  const unusedValue = unusedDays * (active?.dailyValue ?? 0);
 
-  let carried = 0;
-  if (active) {
-    const unusedDays = (active.periodEnd.getTime() - now.getTime()) / DAY;
-    const unusedValue = unusedDays * (PLANS[active.plan][active.interval] / PERIOD_DAYS[active.interval]);
-    carried = unusedValue / (PLANS[plan][interval] / PERIOD_DAYS[interval]);
+  let periodEnd: Date;
+  if (active && active.plan === plan) {
+    periodEnd = addMonths(active.periodEnd, months);
+  } else {
+    const carriedDays = unusedValue / (price / PERIOD_DAYS[interval]);
+    periodEnd = new Date(addMonths(now, months).getTime() + carriedDays * DAY);
   }
-  return { plan, interval, periodEnd: new Date(addMonths(now, months).getTime() + carried * DAY) };
+  // Monthly and yearly purchases of one plan are worth different amounts per day, so they are averaged.
+  const dailyValue = (unusedValue + price) / ((periodEnd.getTime() - now.getTime()) / DAY);
+  return { plan, interval, periodEnd, dailyValue };
 }

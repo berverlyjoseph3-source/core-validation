@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { AccountController } from '../controllers/account.controller';
 import { AuthController } from '../auth/controllers/auth.controller';
 import { PasswordResetService } from '../auth/services/password-reset.service';
 import { JwtAuthGuard, AuthenticatedRequest } from '../auth/guards/jwt-auth.guard';
@@ -268,7 +269,9 @@ router.delete(
 router.post(
   '/change-password',
   JwtAuthGuard.protect,
-  AuthController.changePassword
+  // Limits guessing of the current password from a stolen session.
+  RateLimitMiddleware.limiter({ windowMs: 15 * 60 * 1000, maxRequests: 5 }),
+  AccountController.changePassword
 );
 
 /**

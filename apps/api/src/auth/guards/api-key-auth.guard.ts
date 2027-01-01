@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { userPlan } from '../../billing/entitlements';
 import crypto from 'crypto';
 import { prisma } from '../../db/client';
 import { logger } from '../../utils/logger';
@@ -226,6 +227,7 @@ export class ApiKeyAuthGuard {
       if (!user) {
         return { valid: false, error: 'User account not found or inactive' };
       }
+      user.planId = await userPlan(user.id, user.planId);
 
       // Check plan access
       const planConfig = PLAN_LIMITS[user.planId as keyof typeof PLAN_LIMITS];
@@ -368,6 +370,7 @@ export class ApiKeyAuthGuard {
       if (!user) {
         return { success: false, error: 'User not found or inactive' };
       }
+      user.planId = await userPlan(userId, user.planId);
 
       // Check plan allows API access
       const planConfig = PLAN_LIMITS[user.planId as keyof typeof PLAN_LIMITS];

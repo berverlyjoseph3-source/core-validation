@@ -36,6 +36,10 @@ interface TokenRotationResult {
   rotationCount: number;
 }
 
+export function issuedBefore(token: { iat?: number; iatMs?: number }, cutoff: Date | null | undefined): boolean {
+  return Boolean(cutoff) && (token.iatMs ?? (token.iat ?? 0) * 1000) < cutoff!.getTime();
+}
+
 export class AuthService {
   private static readonly TOKEN_FAMILY_PREFIX = 'token_family:';
   private static readonly REFRESH_TOKEN_LENGTH = 64;
@@ -104,6 +108,7 @@ export class AuthService {
       role,
       planId,
       type: 'access',
+      iatMs: Date.now(),
       jti: randomBytes(16).toString('hex'),
       sh: sessionId ? createHash('sha256').update(sessionId).digest('hex').substring(0, 16) : undefined,
       iss: authConfig.jwt.issuer,
@@ -129,6 +134,7 @@ export class AuthService {
       role,
       planId,
       type: 'refresh',
+      iatMs: Date.now(),
       jti: randomBytes(16).toString('hex'),
       fh: familyId,
       rc: 0,
@@ -726,11 +732,35 @@ export class AuthService {
     }
   }
 
+  /** A fresh sign-in for one device. */
+  static async issueTokens(
+    user: { id: string; email: string; role: string; planId: string },
+    ipAddress?: string,
+    userAgent?: string,
+  ): Promise<{ accessToken: string; refreshToken: string }> {
+    const accessToken = this.generateAccessToken(user.id, user.email, user.role, user.planId);
+    const familyId = randomBytes(16).toString('hex');
+    const { token: refreshToken } = this.generateRefreshToken(user.id, user.email, user.role, user.planId, familyId);
+    await this.createTokenFamily(user.id, refreshToken, familyId);
+    await this.createSession(user.id, refreshToken, ipAddress, userAgent);
+    return { accessToken, refreshToken };
+  }
+
   /**
    * Refresh access token using refresh token with rotation
    */
   static async refreshAccessToken(refreshToken: string, ipAddress?: string, userAgent?: string): Promise<AuthResponse> {
     try {
+      // A token from before a password change is simply refused. It must not reach rotation, whose
+      // theft response would also sign out the device that made the change.
+      const presented = this.verifyToken(refreshToken, 'refresh');
+      if (presented) {
+        const owner = await prisma.user.findUnique({ where: { id: presented.sub }, select: { sessionsValidAfter: true } });
+        if (issuedBefore(presented, owner?.sessionsValidAfter)) {
+          return { success: false, error: 'Please sign in again' };
+        }
+      }
+
       // Validate and rotate the refresh token
       const rotationResult = await this.rotateRefreshToken(refreshToken, ipAddress, userAgent);
 

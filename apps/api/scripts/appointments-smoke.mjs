@@ -97,6 +97,16 @@ try {
   r = await call('GET', diary(a, '?from=nonsense'), as(alice));
   check('a bad date range is a 400', r.status === 400, `${r.status}`);
 
+  r = await call('GET', diary(a, `?from=${at(10)}&to=${at(9)}`), as(alice));
+  check('"from" after "to" is a 400', r.status === 400, `${r.status}`);
+
+  const own = await prisma.crmContact.create({ data: { organizationId: a, userId: alice.id, name: 'Linked', email: 'l@example.com' } });
+  await call('POST', diary(a), { ...as(alice), body: { ...valid, title: 'linked', contactId: own.id } });
+  let moved = true;
+  try { await prisma.crmContact.update({ where: { id: own.id }, data: { organizationId: b } }); } catch { moved = false; }
+  check('a contact with appointments cannot be moved to another organization', !moved);
+  await prisma.appointment.deleteMany({ where: { contactId: own.id } });
+
   for (const orgId of [a, b]) {
     const via = orgId === a ? "Alice's organization" : 'his own organization';
     r = await call('PATCH', diary(orgId, `/${appt.id}`), { ...as(bob), body: { status: 'CANCELLED' } });

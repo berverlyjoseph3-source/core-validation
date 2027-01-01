@@ -1,4 +1,5 @@
 import { Prisma, Membership, MembershipRole, Organization } from '@prisma/client';
+import { assertSeatAvailable } from '../../billing/entitlements';
 import { createHash, randomBytes } from 'crypto';
 import { prisma } from '../client';
 import { logger } from '../../utils/logger';
@@ -160,10 +161,13 @@ export class TeamRepository {
       // fail, and on the second pass the row exists so it becomes a plain update.
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const membership = await prisma.membership.upsert({
-            where: { organizationId_invitedEmail: { organizationId, invitedEmail } },
-            create: { organizationId, invitedEmail, ...renewed },
-            update: renewed,
+          const membership = await prisma.$transaction(async (tx) => {
+            await assertSeatAvailable(tx, organizationId, { countInvitations: true, exceptEmail: invitedEmail });
+            return tx.membership.upsert({
+              where: { organizationId_invitedEmail: { organizationId, invitedEmail } },
+              create: { organizationId, invitedEmail, ...renewed },
+              update: renewed,
+            });
           });
           return { membership, token };
         } catch (error) {
@@ -248,6 +252,8 @@ export class TeamRepository {
       return await prisma.$transaction(async (tx) => {
         const invitation = await TeamRepository.findPendingInvitationByToken(tx, token, email);
         if (!invitation) throw new NotFoundError('Invitation not found or no longer valid');
+        // The plan may have lapsed since the invitation was sent.
+        await assertSeatAvailable(tx, invitation.organization.id, { countInvitations: false });
 
         const claimed = await TeamRepository.claimPendingInvitation(tx, {
           membershipId: invitation.id,

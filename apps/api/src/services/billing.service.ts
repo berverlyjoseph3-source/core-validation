@@ -72,14 +72,21 @@ export class BillingService {
       },
     });
     const appUrl = (process.env.APP_URL || '').replace(/\/$/, '');
-    const session = await provider.createCheckout({
-      reference,
-      amount,
-      currency: input.currency,
-      email,
-      description: `${PLANS[input.plan].name} plan, one ${input.interval.toLowerCase()}`,
-      returnUrl: `${appUrl}/billing?reference=${reference}`,
-    });
+    let session: { url: string; checkoutId: string | null };
+    try {
+      session = await provider.createCheckout({
+        reference,
+        amount,
+        currency: input.currency,
+        email,
+        description: `${PLANS[input.plan].name} plan, one ${input.interval.toLowerCase()}`,
+        returnUrl: `${appUrl}/billing?reference=${reference}`,
+      });
+    } catch (error) {
+      // Not left looking like a payment in progress. A late confirmed payment can still settle it.
+      await prisma.billingPayment.updateMany({ where: { id: payment.id, status: 'PENDING' }, data: { status: 'FAILED' } });
+      throw error;
+    }
     if (session.checkoutId) {
       await prisma.billingPayment.update({ where: { id: payment.id }, data: { providerCheckoutId: session.checkoutId } });
     }
@@ -105,9 +112,9 @@ export class BillingService {
     const result = await PROVIDERS[payment.provider as ProviderId].lookup(payment);
     if (!result || !result.paid || result.reference !== payment.reference) return payment;
 
-    if (result.currency !== payment.currency || result.amount < payment.amount) {
+    if (result.currency !== payment.currency || result.amount !== payment.amount) {
       logger.warn({ reference: payment.reference }, 'Payment does not match what was asked; held for review');
-      await prisma.billingPayment.updateMany({ where: { id: payment.id, status: 'PENDING' }, data: { status: 'REVIEW' } });
+      await prisma.billingPayment.updateMany({ where: { id: payment.id, status: { in: ['PENDING', 'FAILED'] } }, data: { status: 'REVIEW' } });
     } else {
       await prisma.$transaction(async (tx) => {
         const now = new Date();
@@ -122,12 +129,22 @@ export class BillingService {
         await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${organizationId}::uuid FOR NO KEY UPDATE`;
         const current = await tx.organizationSubscription.findUnique({ where: { organizationId } });
         const term = nextTerm(
-          current && { plan: current.plan as PlanId, interval: current.billingInterval as Interval, periodEnd: current.periodEnd },
+          current && {
+            plan: current.plan as PlanId,
+            interval: current.billingInterval as Interval,
+            periodEnd: current.periodEnd,
+            dailyValue: current.dailyValue,
+          },
           payment.plan as PlanId,
           payment.billingInterval as Interval,
           now,
         );
-        const data = { plan: term.plan, billingInterval: term.interval, periodEnd: term.periodEnd };
+        const data = {
+          plan: term.plan,
+          billingInterval: term.interval,
+          periodEnd: term.periodEnd,
+          dailyValue: term.dailyValue,
+        };
         await tx.organizationSubscription.upsert({ where: { organizationId }, create: { organizationId, ...data }, update: data });
       });
     }

@@ -92,7 +92,7 @@ export class PasswordResetService {
       await prisma.passwordResetToken.create({
         data: {
           userId: user.id,
-          token,
+          token: this.hashToken(token), // the clear value exists only in the email
           expiresAt,
         },
       });
@@ -130,7 +130,7 @@ export class PasswordResetService {
       // Find valid token
       const resetToken = await prisma.passwordResetToken.findFirst({
         where: {
-          token,
+          token: this.hashToken(token),
           usedAt: null,
           expiresAt: { gt: new Date() },
         },
@@ -140,7 +140,7 @@ export class PasswordResetService {
       });
 
       if (!resetToken) {
-        logger.warn({ tokenPrefix: token.substring(0, 8) }, 'Invalid or expired password reset token');
+        logger.warn({}, 'Invalid or expired password reset token');
         return {
           success: false,
           error: 'Invalid or expired reset token. Please request a new password reset.',
@@ -161,33 +161,16 @@ export class PasswordResetService {
       // Hash new password
       const hashedPassword = await LocalStrategy.hashPassword(newPassword);
 
-      // Update user password
-      await prisma.user.update({
-        where: { id: resetToken.userId },
-        data: {
-          passwordHash: hashedPassword,
-          updatedAt: new Date(),
-        },
+      // Claim the link first, so that two requests with it cannot both succeed.
+      const claimed = await prisma.passwordResetToken.updateMany({
+        where: { id: resetToken.id, usedAt: null },
+        data: { usedAt: new Date() },
       });
-
-      // Mark token as used
-      await prisma.passwordResetToken.update({
-        where: { id: resetToken.id },
-        data: {
-          usedAt: new Date(),
-        },
-      });
-
-      // Revoke all sessions for security (force re-login)
-      await prisma.session.updateMany({
-        where: {
-          userId: resetToken.userId,
-          isRevoked: false,
-        },
-        data: {
-          isRevoked: true,
-        },
-      });
+      if (claimed.count !== 1) {
+        return { success: false, error: 'Invalid or expired reset token. Please request a new password reset.' };
+      }
+      const { AccountService } = await import('../../services/account.service');
+      await AccountService.revokeEverything(resetToken.userId, hashedPassword);
 
       // Send confirmation email
       await EmailService.sendPasswordChangedEmail(
@@ -202,7 +185,7 @@ export class PasswordResetService {
         message: 'Password has been reset successfully. Please login with your new password.',
       };
     } catch (error) {
-      logger.error({ error, tokenPrefix: token.substring(0, 8) }, 'Failed to reset password');
+      logger.error({ error }, 'Failed to reset password');
       return {
         success: false,
         error: 'Unable to reset password. Please try again later.',
