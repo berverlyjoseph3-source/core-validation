@@ -12,7 +12,6 @@ import {
   LoginDtoSchema,
   RegisterDtoSchema,
   RefreshTokenDtoSchema,
-  ChangePasswordDtoSchema,
   ForgotPasswordDtoSchema,
   ResetPasswordDtoSchema,
   CreateApiKeyDtoSchema,
@@ -681,44 +680,6 @@ export class AuthController {
   }
 
   /**
-   * POST /api/auth/change-password
-   * Change user password
-   */
-  static async changePassword(req: AuthenticatedRequest, res: Response): Promise<void> {
-    try {
-      if (!req.user) {
-        res.status(401).json({
-          success: false,
-          error: 'Unauthorized',
-        });
-        return;
-      }
-
-      const validation = ChangePasswordDtoSchema.safeParse(req.body);
-      if (!validation.success) {
-        res.status(400).json({
-          success: false,
-          error: 'Validation failed',
-          details: validation.error.issues,
-        });
-        return;
-      }
-
-      // Implementation would go here
-      res.json({
-        success: true,
-        message: 'Password changed successfully',
-      });
-    } catch (error) {
-      logger.error({ error }, 'Change password controller error');
-      res.status(500).json({
-        success: false,
-        error: 'Failed to change password',
-      });
-    }
-  }
-
-  /**
    * POST /api/auth/forgot-password
    * Request password reset
    */
@@ -734,7 +695,8 @@ export class AuthController {
         return;
       }
 
-      // Implementation would go here
+      // Same immediate answer whether or not the account exists; the work happens afterwards.
+      void PasswordResetService.createPasswordResetToken(validation.data.email);
       res.json({
         success: true,
         message: 'If an account exists with that email, a password reset link has been sent.',
@@ -764,11 +726,12 @@ export class AuthController {
         return;
       }
 
-      // Implementation would go here
-      res.json({
-        success: true,
-        message: 'Password reset successfully',
-      });
+      const result = await PasswordResetService.resetPassword(validation.data.token, validation.data.newPassword);
+      if (!result.success) {
+        res.status(400).json({ success: false, error: result.error });
+        return;
+      }
+      res.json({ success: true, message: result.message });
     } catch (error) {
       logger.error({ error }, 'Reset password controller error');
       res.status(500).json({

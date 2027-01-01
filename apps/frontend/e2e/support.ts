@@ -14,7 +14,7 @@ let counter = 0;
 // The built API code is used to do what the person does in their mailbox: obtain a verification link.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const apiRequire = createRequire(path.resolve(here, '../../api/package.json'));
-const apiDist = (file: string) => apiRequire(path.resolve(here, '../../api/dist', file));
+export const apiDist = (file: string) => apiRequire(path.resolve(here, '../../api/dist', file));
 
 export interface TestUser {
   label: string;
@@ -142,7 +142,7 @@ export async function addLeadInBrowser(page: Page, name: string, email: string) 
 
 // Opens a section by clicking its link, without reloading the page: the side navigation on the pages
 // that have it, or the account page's own links right after signing in.
-export async function goTo(page: Page, name: 'CRM' | 'Leads' | 'Messages' | 'Appointments' | 'Billing' | 'Team') {
+export async function goTo(page: Page, name: 'CRM' | 'Leads' | 'Messages' | 'Appointments' | 'Billing' | 'Settings' | 'Team') {
   const sideLink = page.getByRole('link', { name, exact: true });
   const accountPageLink = name === 'Team' ? page.getByRole('link', { name: 'Manage your team' }) : sideLink;
   await sideLink.or(accountPageLink).first().click();

@@ -117,7 +117,7 @@ export const Billing: React.FC = () => {
                     {new Date(p.createdAt).toLocaleDateString()} · {p.plan.toLowerCase()} · {money(p.amount, p.currency)} · {PROVIDER_NAMES[p.provider]}
                   </span>
                   <span className="flex items-center gap-2 text-secondary-400">
-                    {{ PAID: 'Paid', PENDING: 'Not completed', REVIEW: 'Under review' }[p.status]}
+                    {{ PAID: 'Paid', PENDING: 'Not completed', REVIEW: 'Under review', FAILED: 'Did not start' }[p.status]}
                     {p.status === 'PENDING' && <button onClick={() => check(p.reference)} className="underline">Check</button>}
                   </span>
                 </div>

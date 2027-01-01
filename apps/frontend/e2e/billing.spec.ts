@@ -39,3 +39,15 @@ test('paying through the provider page activates the plan on return', async ({ p
   await expect(page.getByTestId('current-plan')).toContainText('Starter');
   await expect(page.getByTestId('payment')).toContainText('Paid');
 });
+
+test('the header shows the plan the workspace paid for', async ({ page }) => {
+  const mona = await createVerifiedUser('mona');
+  await signIn(page, mona);
+  await goTo(page, 'Billing');
+  await page.route('https://checkout.example/**', (route) => route.fulfill({ contentType: 'text/html', body: 'provider page' }));
+  await page.getByRole('button', { name: 'Choose Professional' }).click();
+  await expect(page.getByText('provider page')).toBeVisible();
+  await page.goto(`/billing?reference=${paidReference}`);
+  await expect(page.getByRole('status')).toContainText('Your plan is active');
+  await expect(page.getByText('PROFESSIONAL Plan').first()).toBeVisible();
+});

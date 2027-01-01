@@ -596,7 +596,8 @@ export const OrbEffect: React.FC<OrbEffectProps> = ({
       const size = orb.size * effectiveScale;
       const secondarySize = (orb.secondarySize || size * 0.8) * effectiveScale;
 
-      const interactiveTransform = useMemo(() => {
+      // A plain calculation: hooks may not be called from a render helper.
+      const interactiveTransform = (() => {
         if (!orb.interactive || mousePosition.x < 0) return {};
         const dx = mousePosition.x - pos.x;
         const dy = mousePosition.y - pos.y;
@@ -609,7 +610,7 @@ export const OrbEffect: React.FC<OrbEffectProps> = ({
           };
         }
         return {};
-      }, [orb.interactive, mousePosition.x, mousePosition.y, pos.x, pos.y, orb.interactiveRadius, orb.interactiveStrength]);
+      })();
 
       const buildGradient = (): string => {
         const stops = orb.gradientStops

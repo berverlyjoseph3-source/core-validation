@@ -26,6 +26,7 @@ import {
   Target,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/auth.store';
+import { useWorkspacePlan } from '../../store/plan.store';
 
 interface NavItem {
   name: string;
@@ -71,6 +72,7 @@ export const Layout: React.FC<LayoutProps> = ({
   showFooter = true,
 }) => {
   const { user, isAuthenticated, logout } = useAuthStore();
+  const plan = useWorkspacePlan();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -167,7 +169,7 @@ export const Layout: React.FC<LayoutProps> = ({
       </nav>
 
       {/* Upgrade card */}
-      {user?.planId !== 'ENTERPRISE' && (
+      {plan && plan !== 'ENTERPRISE' && (
         <div className="mx-3 mb-4 rounded-2xl bg-brand-gradient-radial bg-surface-raised border border-primary-500/30 p-4">
           <Sparkles className="h-5 w-5 text-primary-300 mb-2" />
           <p className="text-sm font-semibold text-white">Upgrade Plan</p>
@@ -273,7 +275,7 @@ export const Layout: React.FC<LayoutProps> = ({
                         {user.name || user.email?.split('@')[0] || 'User'}
                       </p>
                       <p className="text-xs text-secondary-500 dark:text-secondary-400 leading-tight">
-                        {user.planId || 'FREE'} Plan
+                        {plan ?? '…'} Plan
                       </p>
                     </div>
                     <ChevronDown className="h-4 w-4 text-secondary-400 hidden lg:block" />
@@ -298,8 +300,8 @@ export const Layout: React.FC<LayoutProps> = ({
                             </div>
                           </div>
                           <div className="mt-3">
-                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getPlanBadgeColor(user.planId)}`}>
-                              {user.planId || 'FREE'} Plan
+                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getPlanBadgeColor(plan ?? undefined)}`}>
+                              {plan ?? '…'} Plan
                             </span>
                           </div>
                         </div>

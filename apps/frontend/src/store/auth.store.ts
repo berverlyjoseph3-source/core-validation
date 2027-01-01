@@ -18,6 +18,7 @@ export interface AuthStore extends AuthState {
   verifyEmail: (token: string) => Promise<{ success: boolean; error?: string }>;
   updateProfile: (data: Partial<User>) => Promise<{ success: boolean; error?: string }>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  signOutOtherDevices: () => Promise<{ success: boolean; error?: string }>;
 }
 
 export const useAuthStore = create<AuthStore>()(
@@ -217,7 +218,7 @@ export const useAuthStore = create<AuthStore>()(
         set({ isLoading: true, error: null });
         
         try {
-          const response = await apiClient.post('/api/auth/reset-password', { token, newPassword });
+          const response = await apiClient.post('/api/auth/reset-password', { token, newPassword, confirmNewPassword: newPassword });
           
           set({ isLoading: false });
           
@@ -282,54 +283,43 @@ export const useAuthStore = create<AuthStore>()(
         }
       },
 
-      // Update profile
+      // Update profile. The global isLoading flag is left alone: it would unmount the page.
       updateProfile: async (data: Partial<User>) => {
-        const { user } = get();
-        if (!user) {
-          return { success: false, error: 'No user logged in' };
-        }
-        
-        set({ isLoading: true, error: null });
-        
+        if (!get().user) return { success: false, error: 'No user logged in' };
         try {
-          const response = await apiClient.put<User>('/api/user/profile', data);
-          
-          set({ isLoading: false });
-          
-          if (response.success && response.data) {
-            set({ user: response.data });
-            return { success: true };
-          } else {
-            return { success: false, error: response.error };
-          }
+          const response = await apiClient.put<User>('/api/user/profile', { name: data.name });
+          if (!response.success || !response.data) return { success: false, error: response.error };
+          if (get().user?.id === response.data.id) set({ user: response.data });
+          return { success: true };
         } catch (error) {
-          const apiError = error as ApiError;
-          set({ isLoading: false, error: apiError.message });
-          return { success: false, error: apiError.message };
+          return { success: false, error: (error as ApiError).message };
         }
       },
 
-      // Change password
       changePassword: async (currentPassword: string, newPassword: string) => {
-        set({ isLoading: true, error: null });
-        
         try {
-          const response = await apiClient.post('/api/auth/change-password', {
+          const response = await apiClient.post<{ accessToken: string; refreshToken: string }>('/api/auth/change-password', {
             currentPassword,
             newPassword,
+            confirmNewPassword: newPassword,
           });
-          
-          set({ isLoading: false });
-          
-          if (response.success) {
-            return { success: true };
-          } else {
-            return { success: false, error: response.error };
-          }
+          if (!response.success || !response.data) return { success: false, error: response.error };
+          // Every earlier token is now refused, this device's included.
+          apiClient.setTokens(response.data.accessToken, response.data.refreshToken);
+          return { success: true };
         } catch (error) {
-          const apiError = error as ApiError;
-          set({ isLoading: false, error: apiError.message });
-          return { success: false, error: apiError.message };
+          return { success: false, error: (error as ApiError).message };
+        }
+      },
+
+      signOutOtherDevices: async () => {
+        try {
+          const response = await apiClient.post<{ accessToken: string; refreshToken: string }>('/api/user/sign-out-others');
+          if (!response.success || !response.data) return { success: false, error: response.error };
+          apiClient.setTokens(response.data.accessToken, response.data.refreshToken);
+          return { success: true };
+        } catch (error) {
+          return { success: false, error: (error as ApiError).message };
         }
       },
 

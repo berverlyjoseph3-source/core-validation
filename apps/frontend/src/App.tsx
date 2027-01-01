@@ -22,6 +22,7 @@ const LeadsPage = lazy(() => import('./pages/leads/Leads'));
 const MessagesPage = lazy(() => import('./pages/messages/Messages'));
 const AppointmentsPage = lazy(() => import('./pages/appointments/Appointments'));
 const BillingPage = lazy(() => import('./pages/billing/Billing'));
+const SettingsPage = lazy(() => import('./pages/settings/Settings'));
 
 // Core shell. Each recovered feature adds its own routes here.
 export const App: React.FC = () => {
@@ -56,6 +57,7 @@ export const App: React.FC = () => {
           <Route path="/messages" element={<ProtectedRoute><Layout><MessagesPage /></Layout></ProtectedRoute>} />
           <Route path="/appointments" element={<ProtectedRoute><Layout><AppointmentsPage /></Layout></ProtectedRoute>} />
           <Route path="/billing" element={<ProtectedRoute><Layout><BillingPage /></Layout></ProtectedRoute>} />
+          <Route path="/settings" element={<ProtectedRoute><Layout><SettingsPage /></Layout></ProtectedRoute>} />
           <Route path="/invitations/accept" element={<ProtectedRoute><AcceptInvitationPage /></ProtectedRoute>} />
 
           <Route path="*" element={<Navigate to="/" replace />} />

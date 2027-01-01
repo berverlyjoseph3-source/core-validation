@@ -1,3 +1,4 @@
+import { useWorkspacePlan } from '../../store/plan.store';
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/auth.store';
@@ -6,6 +7,7 @@ import { useAuthStore } from '../../store/auth.store';
 // when that feature is recovered; until then it proves that login works.
 const AccountPage: React.FC = () => {
   const { user, logout } = useAuthStore();
+  const plan = useWorkspacePlan();
   const navigate = useNavigate();
 
   const handleLogout = async () => {
@@ -18,7 +20,7 @@ const AccountPage: React.FC = () => {
       <h1 className="text-2xl font-bold mb-4">Welcome{user?.name ? `, ${user.name}` : ''}</h1>
       <dl className="space-y-1 mb-6">
         <div><dt className="inline font-semibold">Email: </dt><dd className="inline">{user?.email}</dd></div>
-        <div><dt className="inline font-semibold">Plan: </dt><dd className="inline">{user?.planId}</dd></div>
+        <div><dt className="inline font-semibold">Plan: </dt><dd className="inline">{plan ?? '…'}</dd></div>
         <div><dt className="inline font-semibold">Role: </dt><dd className="inline">{user?.role}</dd></div>
       </dl>
       <p className="mb-6 flex gap-4">
@@ -28,6 +30,7 @@ const AccountPage: React.FC = () => {
         <Link to="/messages" className="text-primary-600 hover:underline">Messages</Link>
         <Link to="/appointments" className="text-primary-600 hover:underline">Appointments</Link>
         <Link to="/billing" className="text-primary-600 hover:underline">Billing</Link>
+        <Link to="/settings" className="text-primary-600 hover:underline">Settings</Link>
       </p>
       <button
         type="button"

@@ -4,6 +4,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), del
 vi.mock('../api/client', () => ({ apiClient: api }));
 
 import { useBillingStore } from './billing.store';
+import { usePlanStore } from './plan.store';
 import { resetOrganizationScopedStores } from './session-reset';
 import { useTeamStore } from './team.store';
 
@@ -42,5 +43,15 @@ describe('Billing store', () => {
     });
     expect(await store().checkout(input)).toBeNull();
     expect(store().overview).toBeNull();
+  });
+});
+
+describe('Workspace plan', () => {
+  it('follows the subscription loaded for the workspace and is forgotten on sign-out', async () => {
+    api.get.mockResolvedValue({ success: true, data: { plan: 'PROFESSIONAL' } });
+    await store().load();
+    expect(usePlanStore.getState()).toMatchObject({ organizationId: 'org-1', plan: 'PROFESSIONAL' });
+    resetOrganizationScopedStores();
+    expect(usePlanStore.getState().plan).toBeNull();
   });
 });

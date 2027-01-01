@@ -3,6 +3,8 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { authConfig } from '../../config/auth.config';
 import { prisma } from '../../db/client';
+import { userPlan } from '../../billing/entitlements';
+import { issuedBefore } from '../services/auth.service';
 import { logger } from '../../utils/logger';
 import type { JwtPayload } from '../dto/auth.dto';
 
@@ -299,6 +301,7 @@ export class JwtStrategy {
           role: true,
           planId: true,
           isActive: true,
+          sessionsValidAfter: true,
         },
       });
 
@@ -308,6 +311,10 @@ export class JwtStrategy {
           error: 'User not found',
           errorCode: 'USER_NOT_FOUND',
         };
+      }
+
+      if (issuedBefore(payload, user.sessionsValidAfter)) {
+        return { valid: false, error: 'Please sign in again' };
       }
 
       if (!user.isActive) {
@@ -326,7 +333,7 @@ export class JwtStrategy {
           id: user.id,
           email: user.email,
           role: user.role,
-          planId: user.planId,
+          planId: await userPlan(user.id, user.planId),
         },
       };
     } catch (error) {

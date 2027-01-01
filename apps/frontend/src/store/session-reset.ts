@@ -4,6 +4,7 @@ import { useLeadsStore } from './leads.store';
 import { useMessagesStore } from './messages.store';
 import { useAppointmentsStore } from './appointments.store';
 import { useBillingStore } from './billing.store';
+import { usePlanStore } from './plan.store';
 import { useTeamStore } from './team.store';
 
 // Workspace data (team, CRM, leads, messages, appointments, billing) belongs to the person who is signed in. Whenever the signed-in
@@ -16,6 +17,7 @@ export function resetOrganizationScopedStores(): void {
   useMessagesStore.getState().reset();
   useAppointmentsStore.getState().reset();
   useBillingStore.getState().reset();
+  usePlanStore.getState().reset();
 }
 
 let signedInUserId: string | null = useAuthStore.getState().user?.id ?? null;

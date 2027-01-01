@@ -25,4 +25,6 @@ export const UpdateAppointmentSchema = z
 export type UpdateAppointmentInput = z.infer<typeof UpdateAppointmentSchema>;
 
 export const AppointmentIdParamSchema = z.object({ id: z.string().uuid() });
-export const AppointmentRangeSchema = z.object({ from: when.optional(), to: when.optional() });
+export const AppointmentRangeSchema = z
+  .object({ from: when.optional(), to: when.optional() })
+  .refine((v) => !v.from || !v.to || v.from <= v.to, { message: '"from" must not be after "to"', path: ['from'] });

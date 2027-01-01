@@ -158,6 +158,7 @@ export interface JwtPayload {
   tb?: Record<string, unknown>; // Token binding (see TokenBinding in jwt.strategy.ts, cast at the call site)
   nbf?: number; // Standard JWT "not before" claim (unix seconds)
   iat ? : number;
+  iatMs ? : number;
   exp ? : number;
   iss ? : string;
   aud ? : string;

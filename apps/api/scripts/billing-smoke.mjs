@@ -81,7 +81,7 @@ const fake = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/stripe/checkout/sessions') {
     const form = new URLSearchParams(body);
-    const id = `cs_${sessions.size + 1}`;
+    const id = `cs_${Date.now()}_${sessions.size + 1}`;
     sessions.set(id, { id, url: 'https://checkout.example/stripe', client_reference_id: form.get('client_reference_id'), amount_total: Number(form.get('line_items[0][price_data][unit_amount]')), currency: form.get('line_items[0][price_data][currency]'), payment_status: 'unpaid' });
     return send(200, sessions.get(id));
   }
@@ -184,6 +184,53 @@ try {
 
   const ugx = await buy({ currency: 'UGX' });
   check('shillings are charged at the configured rate', ugx.status === 201 && JSON.parse(requests.at(-1).body).amount === 39 * 3700, requests.at(-1).body);
+
+  const over = (await buy({})).json.data.reference;
+  const untouched = (await view()).periodEnd;
+  paid(over, 40);
+  await flwHook(over);
+  data = await view();
+  check('paying too much is held for review and gives nothing', data.payments.find((p) => p.reference === over).status === 'REVIEW' && data.periodEnd === untouched);
+
+  down = true;
+  await buy({});
+  down = false;
+  data = await view();
+  check('a checkout the provider never accepted is marked failed', data.payments[0].status === 'FAILED', short(data.payments[0]));
+
+  const { nextTerm, PLANS } = require('../dist/billing/plans.js');
+  const now = new Date('2027-01-01T00:00:00Z');
+  const value = (t) => ((t.periodEnd - now) / 86_400_000) * t.dailyValue;
+  for (const [x, y] of [['MONTH', 'YEAR'], ['YEAR', 'MONTH']]) {
+    const mixed = nextTerm(nextTerm(null, 'STARTER', x, now), 'STARTER', y, now);
+    const upgraded = nextTerm(mixed, 'PROFESSIONAL', 'MONTH', now);
+    const total = PLANS.STARTER[x] + PLANS.STARTER[y] + PLANS.PROFESSIONAL.MONTH;
+    check(`${x} then ${y} then an upgrade keeps exactly what was paid`, Math.abs(value(upgraded) - total) < 0.01, `${value(upgraded)} vs ${total}`);
+  }
+
+  // Team seats, with limits off (as the API runs) and then on, in this process.
+  const { TeamService } = require('../dist/services/team.service.js');
+  const dave = await registerVerified('dave');
+  const free = (await personalOrg(dave)).id;
+  const invite = (org, user) => TeamService.invite({ organizationId: org, userId: user.id, role: 'OWNER' }, `seat-${Math.random()}@example.com`, 'MEMBER');
+  await invite(free, dave);
+  check('with limits off a free workspace can still invite', true);
+  process.env.BILLING_ENFORCE_LIMITS = 'true';
+  const refused = async (work) => work.then(() => false, (e) => /team seat/.test(e.message));
+  check('with limits on a free workspace cannot add a second seat', await refused(invite(free, dave)));
+  await prisma.organizationSubscription.create({ data: { organizationId: free, plan: 'STARTER', billingInterval: 'MONTH', dailyValue: 128, periodEnd: new Date(Date.now() + 86_400_000) } });
+  await invite(free, dave);
+  check('a Starter workspace can have three seats and no more', await refused(invite(free, dave)));
+  check("another workspace's subscription does not count", await refused(invite(b, bob)));
+  await prisma.organizationSubscription.update({ where: { organizationId: free }, data: { periodEnd: new Date(Date.now() - 1000) } });
+  check('an expired subscription gives no extra seats', await refused(invite(free, dave)));
+  delete process.env.BILLING_ENFORCE_LIMITS;
+
+  // Payment history outlives the workspace.
+  const gone = (await buy({}, dave, free)).json.data.reference;
+  await prisma.organization.delete({ where: { id: free } });
+  const kept = await prisma.billingPaymentArchive.findMany({ where: { organizationId: free } });
+  check('deleting a workspace keeps its payment records', kept.some((k) => k.record.reference === gone), short(kept));
 
   // Bob cannot see or confirm Alice's payments, through either organization.
   r = await call('GET', bill(a), as(bob));

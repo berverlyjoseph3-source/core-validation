@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '../api/client';
+import { usePlanStore } from './plan.store';
 import { useTeamStore } from './team.store';
 
 export interface Payment {
@@ -9,7 +10,7 @@ export interface Payment {
   interval: 'MONTH' | 'YEAR';
   amount: number;
   currency: 'USD' | 'UGX';
-  status: 'PENDING' | 'PAID' | 'REVIEW';
+  status: 'PENDING' | 'PAID' | 'REVIEW' | 'FAILED';
   createdAt: string;
 }
 
@@ -82,6 +83,7 @@ export const useBillingStore = create<BillingState>((set, get) => {
         if (mine !== latestLoad || startedIn !== epoch) return;
         if (!res.success || !res.data) throw new Error(res.error || 'Failed to load billing');
         set({ overview: res.data, isLoading: false });
+        usePlanStore.getState().set(id, res.data.plan);
       } catch (err) {
         if (mine === latestLoad) set({ isLoading: false, error: errorMessage(err, 'Failed to load billing') });
       }

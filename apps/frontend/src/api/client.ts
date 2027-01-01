@@ -230,6 +230,12 @@ class ApiClient {
   }
 
   private async refreshAccessToken(): Promise<boolean> {
+    // Another tab may have been given newer tokens (e.g. after a password change there).
+    try {
+      this.refreshToken = localStorage.getItem('refreshToken') ?? this.refreshToken;
+    } catch {
+      // storage is unavailable: keep the one in memory
+    }
     if (!this.refreshToken) {
       return false;
     }
