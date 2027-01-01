@@ -86,7 +86,7 @@ export const Messages: React.FC = () => {
   const unreadTotal = conversations.reduce((sum, c) => sum + c.unreadCount, 0);
 
   useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [thread.length, activeConversationId]);
 
   const handleSend = () => {

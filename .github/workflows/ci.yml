@@ -112,6 +112,7 @@ jobs:
           run_smoke appointments-smoke.mjs
           run_smoke billing-smoke.mjs
           run_smoke account-smoke.mjs
+          run_smoke reports-smoke.mjs
 
           echo "--- frontend code against the live API"
           cd ../frontend
