@@ -13,6 +13,7 @@ import leadsRoutes from './routes/leads.routes';
 import messagesRoutes from './routes/messages.routes';
 import appointmentsRoutes from './routes/appointments.routes';
 import billingRoutes, { billingWebhooks } from './routes/billing.routes';
+import reportsRoutes from './routes/reports.routes';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { requireOrganizationRole } from './middleware/organization-context.middleware';
 
@@ -45,6 +46,7 @@ export function createApp() {
   app.use('/api/organizations/:orgId/messages', ...asMember, messagesRoutes);
   app.use('/api/organizations/:orgId/appointments', ...asMember, appointmentsRoutes);
   app.use('/api/organizations/:orgId/billing', ...asMember, billingRoutes);
+  app.use('/api/organizations/:orgId/reports', ...asMember, reportsRoutes);
 
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ success: false, error: 'Not found', code: 'NOT_FOUND' });

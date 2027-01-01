@@ -31,6 +31,8 @@ const AccountPage: React.FC = () => {
         <Link to="/appointments" className="text-primary-600 hover:underline">Appointments</Link>
         <Link to="/billing" className="text-primary-600 hover:underline">Billing</Link>
         <Link to="/settings" className="text-primary-600 hover:underline">Settings</Link>
+        <Link to="/dashboards" className="text-primary-600 hover:underline">Reports</Link>
+        <Link to="/analytics" className="text-primary-600 hover:underline">Analytics</Link>
       </p>
       <button
         type="button"
