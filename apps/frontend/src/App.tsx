@@ -13,7 +13,7 @@ const RegisterPage = lazy(() => import('./pages/auth/Register'));
 const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPassword'));
 const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPassword'));
 const OAuthCallbackPage = lazy(() => import('./pages/auth/OAuthCallback'));
-const AccountPage = lazy(() => import('./pages/account/Account'));
+const DashboardPage = lazy(() => import('./pages/dashboard/Dashboard'));
 const TeamPage = lazy(() => import('./pages/team/Team'));
 const AcceptInvitationPage = lazy(() => import('./pages/team/AcceptInvitation'));
 const VerifyEmailPage = lazy(() => import('./pages/auth/VerifyEmail'));
@@ -52,7 +52,7 @@ export const App: React.FC = () => {
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/auth/callback" element={<OAuthCallbackPage />} />
 
-          <Route path="/dashboard" element={<ProtectedRoute><AccountPage /></ProtectedRoute>} />
+          <Route path="/dashboard" element={<ProtectedRoute><Layout><DashboardPage /></Layout></ProtectedRoute>} />
           <Route path="/team" element={<ProtectedRoute><Layout><TeamPage /></Layout></ProtectedRoute>} />
           <Route path="/crm" element={<ProtectedRoute><Layout><CrmPage /></Layout></ProtectedRoute>} />
           <Route path="/leads" element={<ProtectedRoute><Layout><LeadsPage /></Layout></ProtectedRoute>} />
